@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token }}">
+    <title>Portafirmas Queipo | Dashboard</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+    <style>
+        .container { max-width: 1180px; }
+        .panel-grid { display: grid; grid-template-columns: 1.3fr 1fr; gap: 1.5rem; align-items: start; }
+        .section-card { background: white; border: 1px solid #e2e8f0; border-radius: 24px; padding: 1.5rem; }
+        .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 1.25rem; margin-top: 1.5rem; }
+        .stat-card { background: #fff; padding: 1.5rem; border-radius: 20px; border: 1px solid #e2e8f0; position: relative; }
+        .progress-container { background: #f1f5f9; height: 8px; border-radius: 4px; margin: 1rem 0; overflow: hidden; }
+        .progress-bar { background: var(--primary); height: 100%; transition: width 0.5s ease-out; }
+        .status-badge { padding: 0.25rem 0.5rem; border-radius: 6px; font-size: 0.75rem; font-weight: 600; }
+        .status-signed { background: #dcfce7; color: #166534; }
+        .status-pending { background: #fef9c3; color: #854d0e; }
+        .status-success { background: #dcfce7; color: #166534; }
+        .status-failure { background: #fee2e2; color: #991b1b; }
+        .user-list { list-style: none; padding: 0; margin: 1rem 0 0; font-size: 0.875rem; border-top: 1px solid #f1f5f9; padding-top: 1rem; }
+        .user-item { display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem; }
+        .audit-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.85rem; margin-top: 1rem; }
+        .audit-actions { display: flex; gap: 0.75rem; align-items: center; margin-top: 1rem; }
+        .audit-actions .btn-primary { width: auto; margin-top: 0; }
+        .audit-log { margin-top: 1.25rem; display: flex; flex-direction: column; gap: 0.85rem; max-height: 960px; overflow: auto; padding-right: 0.25rem; }
+        .audit-item { border: 1px solid #e2e8f0; border-radius: 18px; padding: 1rem; background: #fcfdff; }
+        .audit-top { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; }
+        .audit-meta { margin-top: 0.6rem; display: flex; flex-wrap: wrap; gap: 0.5rem; }
+        .audit-pill { font-size: 0.75rem; border-radius: 999px; padding: 0.2rem 0.55rem; background: #eff6ff; color: #1d4ed8; }
+        .audit-details { margin-top: 0.75rem; background: #f8fafc; border-radius: 12px; padding: 0.75rem; font-size: 0.8rem; color: var(--text-muted); white-space: pre-wrap; word-break: break-word; }
+        .subtle-heading { margin: 0; font-size: 1rem; color: var(--text-main); }
+        .section-intro { color: var(--text-muted); margin: 0.35rem 0 0; font-size: 0.92rem; }
+        @media (max-width: 980px) {
+            .panel-grid { grid-template-columns: 1fr; }
+        }
+        @media (max-width: 640px) {
+            .audit-filters { grid-template-columns: 1fr; }
+            .audit-top { flex-direction: column; }
+            .audit-actions { flex-wrap: wrap; }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <nav class="nav-links">
+            <a href="/">Enviar Nuevo</a>
+            <a href="/dashboard" class="active">Seguimiento</a>
+            <a href="/inbox">Bandeja de Firma</a>
+            <a href="#" id="admin-logout-link" style="margin-left: auto;">Cerrar Administración</a>
+        </nav>
+
+        <h1>Panel de Seguimiento</h1>
+        <p style="color: var(--text-muted)">Estado de documentos y auditoría reciente del sistema.</p>
+        <div id="dashboard-feedback" class="feedback" style="display: none;"></div>
+
+        <div class="panel-grid">
+            <section class="section-card">
+                <h2 class="subtle-heading">Documentos</h2>
+                <p class="section-intro">Consulta estado de firma, descarga de originales y borrado administrativo.</p>
+                <div class="stats-grid" id="dashboard-items"></div>
+            </section>
+
+            <section class="section-card">
+                <h2 class="subtle-heading">Auditoría</h2>
+                <p class="section-intro">Histórico de accesos, envíos, firmas y errores recientes.</p>
+
+                <div class="audit-filters">
+                    <div>
+                        <label style="display:block; font-weight:600; margin-bottom:0.45rem;">Actor</label>
+                        <select id="audit-actor-type">
+                            <option value="">Todos</option>
+                            <option value="admin">Admin</option>
+                            <option value="signer">Firmante</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label style="display:block; font-weight:600; margin-bottom:0.45rem;">Estado</label>
+                        <select id="audit-status">
+                            <option value="">Todos</option>
+                            <option value="SUCCESS">SUCCESS</option>
+                            <option value="FAILURE">FAILURE</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label style="display:block; font-weight:600; margin-bottom:0.45rem;">Acción</label>
+                        <select id="audit-action">
+                            <option value="">Todas</option>
+                            <option value="admin_login">admin_login</option>
+                            <option value="admin_logout">admin_logout</option>
+                            <option value="document_upload">document_upload</option>
+                            <option value="delete_document">delete_document</option>
+                            <option value="request_login_code">request_login_code</option>
+                            <option value="verify_login_code">verify_login_code</option>
+                            <option value="sign_document">sign_document</option>
+                            <option value="sign_document_compat">sign_document_compat</option>
+                            <option value="signer_logout">signer_logout</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label style="display:block; font-weight:600; margin-bottom:0.45rem;">Actor ID</label>
+                        <input type="text" id="audit-actor-id" placeholder="correo o usuario">
+                    </div>
+                    <div>
+                        <label style="display:block; font-weight:600; margin-bottom:0.45rem;">Desde</label>
+                        <input type="date" id="audit-date-from">
+                    </div>
+                    <div>
+                        <label style="display:block; font-weight:600; margin-bottom:0.45rem;">Hasta</label>
+                        <input type="date" id="audit-date-to">
+                    </div>
+                </div>
+
+                <div class="audit-actions">
+                    <button class="btn-primary" id="audit-apply">Aplicar filtros</button>
+                    <button class="btn-primary" id="audit-reset" style="background:#64748b;">Limpiar</button>
+                    <span id="audit-count" style="font-size:0.88rem; color:var(--text-muted);"></span>
+                </div>
+
+                <div class="audit-log" id="audit-log">
+                    <p style="text-align:center; color: var(--text-muted)">Cargando auditoría...</p>
+                </div>
+            </section>
+        </div>
+    </div>
+
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script>
+        const csrfToken = document.querySelector('meta[name="csrf-token"]').content;
+        const feedback = document.getElementById('dashboard-feedback');
+
+        function setFeedback(message, type = 'error') {
+            feedback.textContent = message;
+            feedback.className = `feedback ${type}`;
+            feedback.style.display = 'block';
+        }
+
+        function clearFeedback() {
+            feedback.textContent = '';
+            feedback.className = 'feedback';
+            feedback.style.display = 'none';
+        }
+
+        function escapeHtml(value) {
+            return String(value ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function formatDate(value) {
+            if (!value) return '-';
+            const date = new Date(value);
+            return `${date.toLocaleDateString()} ${date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+        }
+
+        function getAuditQuery() {
+            const params = new URLSearchParams();
+            const fields = {
+                actor_type: document.getElementById('audit-actor-type').value,
+                status: document.getElementById('audit-status').value,
+                action: document.getElementById('audit-action').value,
+                actor_id: document.getElementById('audit-actor-id').value.trim(),
+                date_from: document.getElementById('audit-date-from').value,
+                date_to: document.getElementById('audit-date-to').value,
+                limit: '120'
+            };
+            Object.entries(fields).forEach(([key, value]) => {
+                if (value) params.set(key, value);
+            });
+            return params.toString();
+        }
+
+        async function loadDashboard() {
+            const container = document.getElementById('dashboard-items');
+            container.innerHTML = '';
+            clearFeedback();
+
+            const response = await fetch('/api/dashboard');
+            if (response.status === 401) {
+                window.location.href = '/admin/login?next=/dashboard';
+                return;
+            }
+            const data = await response.json();
+            if (!response.ok) {
+                setFeedback(data.error || 'No se pudo cargar el panel.');
+                return;
+            }
+
+            if (data.length === 0) {
+                container.innerHTML = '<p style="grid-column: 1/-1; text-align:center; padding: 3rem; color: var(--text-muted)">No hay documentos enviados.</p>';
+                return;
+            }
+
+            data.forEach(item => {
+                const percent = item.total_signatures ? (item.signed_count / item.total_signatures) * 100 : 0;
+                const card = document.createElement('div');
+                card.className = 'stat-card';
+                card.innerHTML = `
+                    <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 1rem;">
+                        <div style="flex: 1; padding-right: 1rem;">
+                            <h3 style="margin: 0; font-size: 1rem; line-height: 1.4; color: var(--text-main); word-break: break-all;">${escapeHtml(item.filename)}</h3>
+                            <p style="margin: 0.25rem 0 0; font-size: 0.75rem; color: var(--text-muted)">
+                                ${formatDate(item.upload_date)}
+                            </p>
+                            ${item.current_revision ? `<p style="margin: 0.25rem 0 0; font-size: 0.75rem; color: var(--text-muted)">Versión firmada actual: r${item.current_revision}</p>` : ''}
+                        </div>
+                        <div style="display: flex; gap: 0.5rem;">
+                            <button onclick="window.open('/uploads/${item.id}_${encodeURIComponent(item.filename).replaceAll('%2F', '/')}', '_blank')" class="action-icon" title="Ver original">
+                                <i data-lucide="eye"></i>
+                            </button>
+                            ${item.current_signed_filename ? `
+                                <button onclick="window.open('/signed/${item.current_signed_filename}', '_blank')" class="action-icon" title="Descargar versión firmada actual">
+                                    <i data-lucide="download"></i>
+                                </button>
+                            ` : ''}
+                            <button onclick="deleteDoc('${item.id}')" class="action-icon delete-icon" title="Borrar">
+                                <i data-lucide="trash-2"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
+                        <span class="status-badge ${percent === 100 ? 'status-signed' : 'status-pending'}">
+                            ${percent === 100 ? 'Completado' : 'En proceso'}
+                        </span>
+                        <span style="font-size: 0.875rem; font-weight: 600;">${Math.round(percent)}%</span>
+                    </div>
+
+                    <div class="progress-container">
+                        <div class="progress-bar" style="width: ${percent}%"></div>
+                    </div>
+
+                    <p style="font-size: 0.75rem; font-weight: 600; margin: 0; color: var(--text-muted);">
+                        ${item.signed_count} de ${item.total_signatures} firmados
+                    </p>
+
+                    <div id="users-${item.id}" class="user-list">
+                        <div class="loading" style="font-size: 0.75rem;">Cargando firmantes...</div>
+                    </div>
+                `;
+                container.appendChild(card);
+                loadDocUsers(item.id, item.filename);
+            });
+            lucide.createIcons();
+        }
+
+        async function loadAudit() {
+            const container = document.getElementById('audit-log');
+            const count = document.getElementById('audit-count');
+            container.innerHTML = '<p style="text-align:center; color: var(--text-muted)">Cargando auditoría...</p>';
+
+            const query = getAuditQuery();
+            const response = await fetch(`/api/audit${query ? `?${query}` : ''}`);
+            if (response.status === 401) {
+                window.location.href = '/admin/login?next=/dashboard';
+                return;
+            }
+            const data = await response.json();
+            if (!response.ok) {
+                throw new Error(data.error || 'No se pudo cargar la auditoría');
+            }
+
+            count.textContent = `${data.length} eventos`;
+            if (data.length === 0) {
+                container.innerHTML = '<p style="text-align:center; color: var(--text-muted)">No hay eventos con esos filtros.</p>';
+                return;
+            }
+
+            container.innerHTML = '';
+            data.forEach(item => {
+                const node = document.createElement('article');
+                node.className = 'audit-item';
+                const details = item.details && Object.keys(item.details).length
+                    ? `<div class="audit-details">${escapeHtml(JSON.stringify(item.details, null, 2))}</div>`
+                    : '';
+                node.innerHTML = `
+                    <div class="audit-top">
+                        <div>
+                            <strong style="font-size:0.95rem;">${escapeHtml(item.action)}</strong>
+                            <div style="margin-top:0.3rem; font-size:0.86rem; color:var(--text-muted);">
+                                ${escapeHtml(item.actor_type)} ${item.actor_id ? `· ${escapeHtml(item.actor_id)}` : ''}
+                            </div>
+                        </div>
+                        <div style="text-align:right;">
+                            <span class="status-badge ${item.status === 'SUCCESS' ? 'status-success' : 'status-failure'}">${escapeHtml(item.status)}</span>
+                            <div style="margin-top:0.35rem; font-size:0.8rem; color:var(--text-muted);">${formatDate(item.created_at)}</div>
+                        </div>
+                    </div>
+                    <div class="audit-meta">
+                        <span class="audit-pill">target: ${escapeHtml(item.target_type || '-')}</span>
+                        <span class="audit-pill">id: ${escapeHtml(item.target_id || '-')}</span>
+                        <span class="audit-pill">ip: ${escapeHtml(item.ip_address || '-')}</span>
+                    </div>
+                    ${details}
+                `;
+                container.appendChild(node);
+            });
+        }
+
+        async function deleteDoc(docId) {
+            if (!confirm('¿Estás seguro de que deseas eliminar este documento y todas sus firmas? Esta acción no se puede deshacer.')) return;
+
+            try {
+                const response = await fetch(`/api/delete_doc/${docId}`, {
+                    method: 'DELETE',
+                    headers: { 'X-CSRF-Token': csrfToken }
+                });
+                if (response.ok) {
+                    await Promise.all([loadDashboard(), loadAudit()]);
+                } else {
+                    const data = await response.json();
+                    if (response.status === 401) {
+                        window.location.href = '/admin/login?next=/dashboard';
+                        return;
+                    }
+                    setFeedback(data.error || 'Error al eliminar el documento');
+                }
+            } catch (error) {
+                console.error('Error:', error);
+                setFeedback('Error de conexión');
+            }
+        }
+
+        async function loadDocUsers(docId, docFilename) {
+            try {
+                const response = await fetch(`/api/doc_status/${docId}`);
+                if (response.status === 401) {
+                    window.location.href = '/admin/login?next=/dashboard';
+                    return;
+                }
+                const signatures = await response.json();
+                if (!response.ok) {
+                    throw new Error(signatures.error || 'No se pudo cargar el estado del documento');
+                }
+
+                const listDiv = document.getElementById(`users-${docId}`);
+                listDiv.innerHTML = '';
+
+                signatures.forEach(sig => {
+                    const item = document.createElement('div');
+                    item.className = 'user-item';
+
+                    item.innerHTML = `
+                        <div style="display: flex; align-items: center; gap: 0.5rem; flex: 1;">
+                            <span style="font-size: 0.8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(sig.user_name)}</span>
+                        </div>
+                        <span class="status-badge ${sig.status === 'SIGNED' ? 'status-signed' : 'status-pending'}" style="font-size: 0.65rem; padding: 0.15rem 0.4rem;">
+                            ${sig.status === 'SIGNED' ? 'FIRMADO' : 'PENDIENTE'}
+                        </span>
+                    `;
+                    listDiv.appendChild(item);
+                });
+                lucide.createIcons();
+            } catch (error) {
+                console.error(error);
+                setFeedback(error.message || 'No se pudieron cargar los firmantes.');
+            }
+        }
+
+        document.getElementById('audit-apply').onclick = () => loadAudit().catch((error) => {
+            console.error(error);
+            setFeedback(error.message || 'No se pudo cargar la auditoría.');
+        });
+
+        document.getElementById('audit-reset').onclick = () => {
+            document.getElementById('audit-actor-type').value = '';
+            document.getElementById('audit-status').value = '';
+            document.getElementById('audit-action').value = '';
+            document.getElementById('audit-actor-id').value = '';
+            document.getElementById('audit-date-from').value = '';
+            document.getElementById('audit-date-to').value = '';
+            loadAudit().catch((error) => {
+                console.error(error);
+                setFeedback(error.message || 'No se pudo cargar la auditoría.');
+            });
+        };
+
+        document.getElementById('admin-logout-link').onclick = async (event) => {
+            event.preventDefault();
+            await fetch('/api/admin/logout', {
+                method: 'POST',
+                headers: { 'X-CSRF-Token': csrfToken }
+            });
+            window.location.href = '/admin/login';
+        };
+
+        Promise.all([loadDashboard(), loadAudit()]).catch((error) => {
+            console.error(error);
+            setFeedback(error.message || 'No se pudo cargar el panel.');
+        });
+    </script>
+</body>
+</html>

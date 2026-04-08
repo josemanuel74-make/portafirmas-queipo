@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token }}">
+    <title>Portafirmas Queipo | Bandeja de Firma</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+    <style>
+        .login-box { text-align: center; max-width: 400px; margin: 0 auto; }
+        .inbox-list { margin-top: 2rem; display: flex; flex-direction: column; gap: 1rem; }
+        .doc-card { 
+            background: white; padding: 1.25rem; border-radius: 16px; 
+            border: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: center;
+            transition: transform 0.2s;
+        }
+        .doc-card:hover { transform: scale(1.02); }
+        .doc-card.conflict {
+            border-color: #f59e0b;
+            box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.16);
+            background: #fffaf0;
+        }
+        .doc-info h3 { margin: 0; font-size: 1rem; color: var(--text-main); }
+        .doc-info p { margin: 0.25rem 0 0; font-size: 0.875rem; color: var(--text-muted); }
+        .btn-sign { 
+            background: #22c55e; color: white; border: none; padding: 0.5rem 1rem; 
+            border-radius: 8px; font-weight: 600; cursor: pointer;
+        }
+        .doc-hint {
+            margin-top: 0.5rem;
+            font-size: 0.8rem;
+            color: #b45309;
+            font-weight: 600;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <nav class="nav-links">
+            <a href="/inbox" class="active">Bandeja de Firma</a>
+        </nav>
+
+        <h1>Bandeja del Profesor</h1>
+        
+        <!-- Acceso -->
+        <div id="login-section" class="login-box">
+            <p style="color: var(--text-muted); margin-bottom: 1.5rem;">Identifícate para ver tus firmas pendientes.</p>
+            <div id="login-feedback" class="feedback" style="display: none;"></div>
+            
+            <div id="step-email">
+                <input type="text" id="email-access" placeholder="tu-email@edumelilla.es">
+                <button class="btn-primary" id="btn-request-code">Solicitar Código por Email</button>
+            </div>
+
+            <div id="step-token" style="display: none;">
+                <p style="font-size: 0.875rem; margin-bottom: 1rem;">Hemos enviado un código de 6 dígitos a tu correo.</p>
+                <input type="text" id="token-access" placeholder="000000" maxlength="6" style="text-align: center; letter-spacing: 0.5rem; font-size: 1.5rem;">
+                <button class="btn-primary" id="btn-verify-token">Verificar y Entrar</button>
+                <button class="btn-primary" style="background: transparent; color: var(--text-muted); border: none; font-size: 0.75rem; margin-top: 0.5rem;" onclick="resetLogin()">Volver a introducir email</button>
+            </div>
+        </div>
+
+        <!-- Lista de documentos -->
+        <div id="inbox-section" style="display: none;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem;">
+                <p id="welcome-msg" style="font-weight: 600; margin: 0;"></p>
+                <div style="display: flex; gap: 0.5rem;">
+                    <button id="btn-sign-all" class="btn-sign" style="display: none; background: #3b82f6;" onclick="signAll()">Firmar Todos</button>
+                    <button class="btn-primary" style="margin: 0; width: auto; padding: 0.5rem 1rem; font-size: 0.875rem;" onclick="logout()">Cerrar Sesión</button>
+                </div>
+            </div>
+            <div id="inbox-feedback" class="feedback" style="display: none;"></div>
+            <div id="conflict-actions" style="display: none; margin-top: 0.75rem; margin-bottom: 1rem; gap: 0.75rem; align-items: center;">
+                <button id="btn-open-latest" class="btn-primary" style="margin: 0; width: auto; padding: 0.55rem 1rem;">Abrir versión actual</button>
+                <button id="btn-refresh-inbox" class="btn-primary" style="margin: 0; width: auto; padding: 0.55rem 1rem; background: #64748b;">Recargar bandeja</button>
+            </div>
+            <div class="inbox-list" id="inbox-list">
+                <!-- Documentos aquí -->
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Visor -->
+    <div id="pdfModal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 id="modal-doc-title" style="margin: 0; font-size: 1.25rem;">Visor de Documento</h2>
+                <span class="close" onclick="closeModal()">&times;</span>
+            </div>
+            <div class="pdf-container">
+                <iframe id="pdf-viewer"></iframe>
+            </div>
+            <div style="margin-top: 1rem; display: flex; gap: 1rem; justify-content: flex-end;">
+                <button class="btn-primary" style="margin: 0; width: auto; background: #64748b;" onclick="closeModal()">Cerrar</button>
+                <button id="modal-btn-sign" class="btn-sign" style="padding: 0.75rem 2rem;">Firmar Documento</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="{{ url_for('static', filename='js/autoscript.js') }}"></script>
+    <script>
+        const csrfToken = document.querySelector('meta[name="csrf-token"]').content;
+        let currentUserEmail = '';
+        let pendingSigs = [];
+        let pendingSigMap = {};
+        let latestConflictSigId = null;
+        let conflictReason = '';
+        const loginFeedback = () => document.getElementById('login-feedback');
+        const inboxFeedback = document.getElementById('inbox-feedback');
+        const conflictActions = document.getElementById('conflict-actions');
+
+        function setInboxFeedback(message, type = 'error') {
+            inboxFeedback.textContent = message;
+            inboxFeedback.className = `feedback ${type}`;
+            inboxFeedback.style.display = 'block';
+        }
+
+        function clearInboxFeedback() {
+            inboxFeedback.textContent = '';
+            inboxFeedback.className = 'feedback';
+            inboxFeedback.style.display = 'none';
+            conflictActions.style.display = 'none';
+            latestConflictSigId = null;
+            conflictReason = '';
+            document.querySelectorAll('.doc-card.conflict').forEach((node) => {
+                node.classList.remove('conflict');
+                const hint = node.querySelector('.doc-hint');
+                if (hint) hint.remove();
+            });
+        }
+
+        function showConflictActions(sigId, message = '') {
+            latestConflictSigId = sigId;
+            conflictReason = message;
+            conflictActions.style.display = 'flex';
+            const card = document.querySelector(`[data-sig-id="${sigId}"]`);
+            if (card) {
+                card.classList.add('conflict');
+                if (!card.querySelector('.doc-hint')) {
+                    const hint = document.createElement('div');
+                    hint.className = 'doc-hint';
+                    hint.textContent = 'Este documento se ha actualizado. Ábrelo otra vez antes de firmar.';
+                    card.querySelector('.doc-info').appendChild(hint);
+                }
+                card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+        }
+
+        function setLoginFeedback(message, type = 'error') {
+            const box = loginFeedback();
+            box.textContent = message;
+            box.className = `feedback ${type}`;
+            box.style.display = 'block';
+        }
+
+        function clearLoginFeedback() {
+            const box = loginFeedback();
+            box.textContent = '';
+            box.className = 'feedback';
+            box.style.display = 'none';
+        }
+
+        document.addEventListener('DOMContentLoaded', () => {
+            if (typeof AutoScript !== 'undefined') {
+                AutoScript.cargarAppAfirma();
+                AutoScript.setServlets(window.location.origin + "/storage", window.location.origin + "/retriever");
+            }
+        });
+
+        document.getElementById('btn-request-code').onclick = async () => {
+            clearLoginFeedback();
+            const email = document.getElementById('email-access').value.trim().toLowerCase();
+            if (!email) {
+                setLoginFeedback('Introduce tu email.');
+                return;
+            }
+            
+            try {
+                const res = await fetch('/api/request_login', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRF-Token': csrfToken
+                    },
+                    body: JSON.stringify({ email })
+                });
+                const data = await res.json();
+                if (data.status === 'success') {
+                    currentUserEmail = email;
+                    document.getElementById('step-email').style.display = 'none';
+                    document.getElementById('step-token').style.display = 'block';
+                    setLoginFeedback('Código enviado. Revisa tu correo.', 'success');
+                } else {
+                    setLoginFeedback(data.error || 'No se pudo solicitar el código.');
+                }
+            } catch (e) {
+                setLoginFeedback('Error de conexión.');
+            }
+        };
+
+        document.getElementById('btn-verify-token').onclick = async () => {
+            clearLoginFeedback();
+            const token = document.getElementById('token-access').value.trim();
+            if (!token) {
+                setLoginFeedback('Introduce el código.');
+                return;
+            }
+            
+            try {
+                const res = await fetch('/api/verify_login', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRF-Token': csrfToken
+                    },
+                    body: JSON.stringify({ email: currentUserEmail, token: token })
+                });
+                const data = await res.json();
+                if (data.status === 'success') {
+                    clearLoginFeedback();
+                    loadInbox();
+                } else {
+                    setLoginFeedback(data.error || 'Código incorrecto o caducado.');
+                }
+            } catch (e) {
+                setLoginFeedback('Error de conexión.');
+            }
+        };
+
+        function resetLogin(preserveFeedback = false) {
+            if (!preserveFeedback) clearLoginFeedback();
+            document.getElementById('step-email').style.display = 'block';
+            document.getElementById('step-token').style.display = 'none';
+            document.getElementById('token-access').value = '';
+            document.getElementById('login-section').style.display = 'block';
+            document.getElementById('inbox-section').style.display = 'none';
+        }
+
+        async function logout() {
+            await fetch('/api/logout', {
+                method: 'POST',
+                headers: { 'X-CSRF-Token': csrfToken }
+            });
+            location.reload();
+        }
+
+        async function loadInbox() {
+            try {
+                clearInboxFeedback();
+                const response = await fetch(`/api/pending/${currentUserEmail}`);
+                if (response.status === 401) {
+                    setLoginFeedback('La sesión ha caducado. Vuelve a identificarte.');
+                    resetLogin(true);
+                    return;
+                }
+                if (!response.ok) {
+                    throw new Error('No se pudo cargar tu bandeja de firmas.');
+                }
+                
+                pendingSigs = await response.json();
+                pendingSigMap = Object.fromEntries(pendingSigs.map(sig => [sig.sig_id, sig]));
+    
+                document.getElementById('login-section').style.display = 'none';
+                document.getElementById('inbox-section').style.display = 'block';
+                document.getElementById('welcome-msg').textContent = `Conectado como: ${currentUserEmail}`;
+
+            const list = document.getElementById('inbox-list');
+            list.innerHTML = '';
+
+            const btnSignAll = document.getElementById('btn-sign-all');
+            if (pendingSigs.length > 1) {
+                btnSignAll.style.display = 'block';
+                btnSignAll.textContent = `Firmar Todos (${pendingSigs.length})`;
+            } else {
+                btnSignAll.style.display = 'none';
+            }
+
+            if (pendingSigs.length === 0) {
+                list.innerHTML = '<p style="text-align:center; color: var(--text-muted)">No tienes firmas pendientes.</p>';
+                return;
+            }
+
+            pendingSigs.forEach(doc => {
+                const div = document.createElement('div');
+                div.className = 'doc-card';
+                div.dataset.sigId = doc.sig_id;
+                div.innerHTML = `
+                    <div class="doc-info">
+                        <h3>${doc.filename}</h3>
+                        <p>Subido el: ${new Date(doc.upload_date).toLocaleDateString()}</p>
+                    </div>
+                    <div style="display: flex; gap: 0.5rem;">
+                        <button class="btn-primary" style="margin: 0; background: #64748b; width: auto; padding: 0.5rem 1rem;" 
+                                onclick="openModal('${doc.sig_id}')">Ver</button>
+                        <button id="btn-sign-${doc.sig_id}" class="btn-sign" onclick="signDoc('${doc.sig_id}')">Firmar</button>
+                    </div>
+                `;
+                list.appendChild(div);
+            });
+        } catch (e) {
+            console.error("Error loading inbox:", e);
+            setLoginFeedback('No se pudo cargar tu bandeja de firmas.');
+        }
+    }
+
+    async function signAll() {
+            if (!confirm(`Vas a firmar ${pendingSigs.length} documentos secuencialmente. Se abrirá AutoFirma para cada uno. ¿Continuar?`)) return;
+            
+            const btnAll = document.getElementById('btn-sign-all');
+            btnAll.disabled = true;
+            btnAll.innerText = 'Firmando...';
+
+            for (const sig of pendingSigs) {
+                try {
+                    await signDoc(sig.sig_id, true);
+                } catch (e) {
+                    console.error("Error firmando:", sig.filename, e);
+                    if (!confirm(`Error al firmar ${sig.filename}. ¿Continuar con el resto?`)) break;
+                }
+            }
+            
+            btnAll.disabled = false;
+            loadInbox();
+        }
+
+        function openModal(sigId) {
+            const doc = pendingSigMap[sigId];
+            if (!doc) return;
+            const modal = document.getElementById('pdfModal');
+            const iframe = document.getElementById('pdf-viewer');
+            const title = document.getElementById('modal-doc-title');
+            const signBtn = document.getElementById('modal-btn-sign');
+            
+            title.textContent = doc.filename;
+            iframe.src = doc.preview_url;
+            
+            signBtn.onclick = () => {
+                closeModal();
+                signDoc(sigId);
+            };
+            
+            modal.style.display = "block";
+        }
+
+        function closeModal() {
+            document.getElementById('pdfModal').style.display = "none";
+            document.getElementById('pdf-viewer').src = "";
+        }
+
+        async function signDoc(sigId, isBulk = false) {
+            const btn = document.getElementById(`btn-sign-${sigId}`);
+            if (btn) {
+                btn.disabled = true;
+                btn.innerText = '...';
+            }
+
+            return new Promise(async (resolve, reject) => {
+                try {
+                    const resp = await fetch(`/api/prepare_signature/${sigId}`);
+                    const data = await resp.json();
+                    
+                    if (data.status !== 'success') {
+                        throw new Error(data.error);
+                    }
+
+                    if (typeof AutoScript !== 'undefined') {
+                        AutoScript.sign(
+                            data.pdf_base64,
+                            "SHA256withRSA",
+                            "PAdES",
+                            data.extra_params,
+                            async (signedB64) => {
+                                try {
+                                    await saveSigned(sigId, signedB64, data.base_revision);
+                                    if (!isBulk) {
+                                        setInboxFeedback('Documento firmado con éxito.', 'success');
+                                        loadInbox();
+                                    }
+                                    resolve();
+                                } catch (e) {
+                                    reject(e);
+                                }
+                            },
+                            (type, message) => {
+                                if (btn) {
+                                    btn.disabled = false;
+                                    btn.innerText = 'Firmar';
+                                }
+                                if (!isBulk) {
+                                    setInboxFeedback(`Error de firma: ${message}`);
+                                }
+                                reject(new Error(message));
+                            }
+                        );
+                    } else {
+                        reject(new Error("AutoScript no cargado"));
+                    }
+                } catch (error) {
+                    if (btn) {
+                        btn.disabled = false;
+                        btn.innerText = 'Firmar';
+                    }
+                    if (!isBulk) {
+                        const message = error.message || 'No se pudo completar la firma.';
+                        const isConflict = message.includes('Vuelve a abrirlo y firma la versión actual');
+                        if (isConflict) {
+                            closeModal();
+                            setInboxFeedback(`Otro profesor ha actualizado este documento antes que tú. Vuelve a abrir la versión actual y firma sobre ella.`, 'warning');
+                        } else {
+                            setInboxFeedback(message, 'error');
+                        }
+                        if (isConflict) {
+                            await loadInbox();
+                            showConflictActions(sigId, message);
+                        }
+                    }
+                    reject(error);
+                }
+            });
+        }
+
+        async function saveSigned(sigId, signedB64, baseRevision) {
+            const response = await fetch(`/api/save_signed/${sigId}`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRF-Token': csrfToken
+                },
+                body: JSON.stringify({ signed_b64: signedB64, base_revision: baseRevision })
+            });
+
+            if (!response.ok) {
+                let message = 'Error al guardar la firma en el servidor';
+                try {
+                    const data = await response.json();
+                    message = data.error || message;
+                } catch (e) {
+                    console.error(e);
+                }
+                throw new Error(message);
+            }
+            return true;
+        }
+
+        document.getElementById('btn-open-latest').onclick = () => {
+            if (!latestConflictSigId) return;
+            const doc = pendingSigMap[latestConflictSigId];
+            if (!doc) {
+                loadInbox();
+                return;
+            }
+            setInboxFeedback(conflictReason || 'Se ha cargado la versión más reciente del documento.', 'warning');
+            openModal(latestConflictSigId);
+        };
+
+        document.getElementById('btn-refresh-inbox').onclick = () => {
+            loadInbox();
+        };
+
+        // Cerrar modal al hacer clic fuera
+        window.onclick = function(event) {
+            const modal = document.getElementById('pdfModal');
+            if (event.target == modal) closeModal();
+        }
+    </script>
+</body>
+</html>

@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token }}">
+    <title>Portafirmas Queipo | Enviar Documento</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+</head>
+<body>
+    <div class="container">
+        <nav class="nav-links">
+            <a href="/" class="active">Enviar Nuevo</a>
+            <a href="/dashboard">Seguimiento</a>
+            <a href="/inbox">Bandeja de Firma</a>
+            <a href="#" id="admin-logout-link" style="margin-left: auto;">Cerrar Administración</a>
+        </nav>
+
+        <h1>Portafirmas Queipo</h1>
+        <p style="color: var(--text-muted)">Sube un documento y selecciona quién debe firmarlo.</p>
+        <div id="upload-feedback" class="feedback" style="display: none;"></div>
+
+        <div class="upload-area" id="drop-zone">
+            <svg style="width: 48px; height: 48px; color: #94a3b8; margin-bottom: 1rem;" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"></path>
+            </svg>
+            <p><strong>Haz clic para subir</strong> o arrastra un PDF aquí</p>
+            <p style="font-size: 0.875rem; color: #94a3b8;">PDF (max. 16MB)</p>
+            <input type="file" id="file-input" hidden accept=".pdf">
+        </div>
+
+        <div class="user-selector">
+            <label style="display: block; font-weight: 600; margin-bottom: 0.5rem;">Destinatarios</label>
+            <input type="text" id="user-search" placeholder="Busca por nombre o correo...">
+            <div id="selected-users" style="margin-top: 1rem; display: flex; flex-wrap: wrap; gap: 0.5rem;">
+                <!-- Aquí aparecerán los usuarios seleccionados -->
+            </div>
+        </div>
+
+        <button class="btn-primary" id="btn-send">Enviar a Portafirmas</button>
+    </div>
+
+    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+    <script>
+        const csrfToken = document.querySelector('meta[name="csrf-token"]').content;
+        document.getElementById('admin-logout-link').onclick = async (event) => {
+            event.preventDefault();
+            await fetch('/api/admin/logout', {
+                method: 'POST',
+                headers: { 'X-CSRF-Token': csrfToken }
+            });
+            window.location.href = '/admin/login';
+        };
+    </script>
+</body>
+</html>

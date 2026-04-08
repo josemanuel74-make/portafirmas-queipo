@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+portafirmas.db
+uploads/
+signed_docs/
+usuarios.xls
+*.pdf
+

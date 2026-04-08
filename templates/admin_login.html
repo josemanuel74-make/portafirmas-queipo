@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token }}">
+    <title>Portafirmas Queipo | Acceso Administración</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+</head>
+<body>
+    <div class="container">
+        <nav class="nav-links">
+            <a href="/admin/login" class="active">Acceso Admin</a>
+            <a href="/inbox">Bandeja de Firma</a>
+        </nav>
+
+        <h1>Acceso de Administración</h1>
+        <p style="color: var(--text-muted)">Identifícate para enviar documentos y consultar el seguimiento.</p>
+        <div id="admin-feedback" class="feedback" style="display: none;"></div>
+
+        <div class="user-selector">
+            <label style="display: block; font-weight: 600; margin-bottom: 0.5rem;">Usuario</label>
+            <input type="text" id="admin-username" value="admin" autocomplete="username">
+        </div>
+
+        <div class="user-selector">
+            <label style="display: block; font-weight: 600; margin-bottom: 0.5rem;">Contraseña</label>
+            <input type="password" id="admin-password" autocomplete="current-password">
+        </div>
+
+        <button class="btn-primary" id="btn-admin-login">Entrar</button>
+    </div>
+
+    <script>
+        const nextPath = {{ next_path|tojson }};
+        const csrfToken = document.querySelector('meta[name="csrf-token"]').content;
+        const feedback = document.getElementById('admin-feedback');
+
+        function setFeedback(message, type = 'error') {
+            feedback.textContent = message;
+            feedback.className = `feedback ${type}`;
+            feedback.style.display = 'block';
+        }
+
+        function clearFeedback() {
+            feedback.textContent = '';
+            feedback.className = 'feedback';
+            feedback.style.display = 'none';
+        }
+
+        async function submitLogin() {
+            clearFeedback();
+            const username = document.getElementById('admin-username').value.trim();
+            const password = document.getElementById('admin-password').value;
+
+            if (!username || !password) {
+                setFeedback('Introduce usuario y contraseña.');
+                return;
+            }
+
+            const btn = document.getElementById('btn-admin-login');
+            btn.disabled = true;
+            btn.textContent = 'Entrando...';
+
+            try {
+                const response = await fetch('/api/admin/login', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRF-Token': csrfToken
+                    },
+                    body: JSON.stringify({ username, password })
+                });
+                const data = await response.json();
+                if (!response.ok) {
+                    throw new Error(data.error || 'No se pudo iniciar sesión');
+                }
+                window.location.href = nextPath || '/';
+            } catch (error) {
+                setFeedback(error.message || 'No se pudo iniciar sesión.');
+            } finally {
+                btn.disabled = false;
+                btn.textContent = 'Entrar';
+            }
+        }
+
+        document.getElementById('btn-admin-login').onclick = submitLogin;
+        document.getElementById('admin-password').addEventListener('keydown', (event) => {
+            if (event.key === 'Enter') submitLogin();
+        });
+    </script>
+</body>
+</html>
