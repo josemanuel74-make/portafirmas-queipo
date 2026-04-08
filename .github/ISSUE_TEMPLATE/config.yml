@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Soporte interno
+    url: https://github.com/josemanuel74-make/portafirmas-queipo
+    about: Usa este repositorio para registrar incidencias y mejoras del proyecto.

@@ -6,5 +6,5 @@ portafirmas.db
 uploads/
 signed_docs/
 usuarios.xls
+*.xlsx
 *.pdf
-

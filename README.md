@@ -1,24 +1,49 @@
 # Portafirmas Queipo
 
-Aplicación web en Flask para enviar un documento PDF a varios profesores, recoger firmas digitales con AutoFirma y mantener una única versión firmada acumulada del documento.
+Aplicación web en Flask para distribuir un PDF a varios profesores, recoger sus firmas con AutoFirma y mantener un único documento final compartido con firmas acumuladas.
 
-## Qué hace
+## Resumen
 
-- Subida administrativa de documentos PDF.
-- Selección de múltiples profesores firmantes.
-- Bandeja de firma para el profesor con acceso por código enviado por correo.
+El proyecto está orientado a un flujo de portafirmas interno:
+
+- un administrador sube un documento PDF,
+- selecciona a los profesores firmantes,
+- cada profesor accede a su bandeja con un código enviado por correo,
+- las firmas se van aplicando sobre una versión acumulada del mismo documento,
+- el sistema registra seguimiento y auditoría de acciones.
+
+## Funcionalidades actuales
+
+- Acceso administrativo independiente de la bandeja del firmante.
+- Subida de documentos PDF y selección de múltiples firmantes.
+- Directorio de profesorado cargado desde `usuarios.xls`.
+- Bandeja de firma con acceso por código temporal enviado por email.
 - Firma múltiple sobre un documento compartido.
-- Control de concurrencia para evitar sobrescribir firmas si dos profesores firman casi a la vez.
-- Dashboard administrativo con seguimiento y auditoría.
+- Control de concurrencia para evitar sobrescribir firmas si dos usuarios intentan firmar una versión antigua.
+- Dashboard administrativo con estado de firmas y auditoría.
+- Protección CSRF y credenciales admin con hash.
+
+## Arquitectura
+
+Estructura principal del proyecto:
+
+- [app.py](/Users/jose/Library/CloudStorage/OneDrive-DirecciónProvincialdeMelilla/Proyectos/Portafirma-Queipo/app.py): rutas y orquestación del flujo principal.
+- [settings.py](/Users/jose/Library/CloudStorage/OneDrive-DirecciónProvincialdeMelilla/Proyectos/Portafirma-Queipo/settings.py): configuración de aplicación y rutas locales.
+- [security.py](/Users/jose/Library/CloudStorage/OneDrive-DirecciónProvincialdeMelilla/Proyectos/Portafirma-Queipo/security.py): validaciones, sesión admin y CSRF.
+- [db.py](/Users/jose/Library/CloudStorage/OneDrive-DirecciónProvincialdeMelilla/Proyectos/Portafirma-Queipo/db.py): acceso SQLite e inicialización de tablas.
+- [mail_service.py](/Users/jose/Library/CloudStorage/OneDrive-DirecciónProvincialdeMelilla/Proyectos/Portafirma-Queipo/mail_service.py): notificaciones y envío de códigos.
+- [user_directory.py](/Users/jose/Library/CloudStorage/OneDrive-DirecciónProvincialdeMelilla/Proyectos/Portafirma-Queipo/user_directory.py): carga del directorio de profesores.
+- [templates/](/Users/jose/Library/CloudStorage/OneDrive-DirecciónProvincialdeMelilla/Proyectos/Portafirma-Queipo/templates): vistas HTML.
+- [static/](/Users/jose/Library/CloudStorage/OneDrive-DirecciónProvincialdeMelilla/Proyectos/Portafirma-Queipo/static): CSS y JavaScript.
 
 ## Requisitos
 
-- Python 3
-- AutoFirma instalado en el equipo del firmante
+- Python 3.11 o superior
+- AutoFirma instalado en los equipos firmantes
 - Certificado digital disponible para firmar
-- Configuración SMTP válida para envío de códigos y notificaciones
+- Cuenta SMTP válida para códigos de acceso y notificaciones
 
-## Instalación
+## Instalación local
 
 ```bash
 python3 -m venv .venv
@@ -28,9 +53,24 @@ pip install -r requirements.txt
 
 ## Configuración
 
-1. Crea un archivo `.env` a partir de `.env.example`.
-2. Rellena las variables de entorno necesarias.
-3. Añade el fichero `usuarios.xls` con el directorio de profesores.
+1. Copia el archivo de ejemplo:
+
+```bash
+cp .env.example .env
+```
+
+2. Rellena las variables necesarias:
+
+- `SECRET_KEY`
+- `ADMIN_USERNAME`
+- `ADMIN_PASSWORD_HASH`
+- `SMTP_SERVER`
+- `SMTP_PORT`
+- `SMTP_USER`
+- `SMTP_PASS`
+- `SENDER_EMAIL`
+
+3. Coloca el fichero `usuarios.xls` con el directorio real del profesorado.
 
 ## Ejecución
 
@@ -39,15 +79,63 @@ source .venv/bin/activate
 python3 app.py
 ```
 
-La aplicación queda disponible en `http://127.0.0.1:5002`.
+La aplicación queda disponible en:
+
+- [http://127.0.0.1:5002](http://127.0.0.1:5002)
 
 ## Accesos
 
 - Administración: `/admin/login`
-- Bandeja de firma: `/inbox`
+- Bandeja del firmante: `/inbox`
 
-## Notas
+## Flujo de firma
 
-- No se incluyen en el repositorio datos reales, PDFs firmados, base de datos local ni credenciales.
-- El proyecto usa SQLite en local.
-- El fichero `usuarios.xls` no se versiona porque contiene datos de personal.
+1. El administrador sube un PDF y selecciona a los profesores firmantes.
+2. Cada firmante recibe notificación y accede a su bandeja.
+3. Cada firma se aplica sobre la última versión acumulada del documento.
+4. Si otro profesor ya firmó antes, el sistema obliga a reabrir la versión actual para no sobrescribir firmas previas.
+
+## Auditoría
+
+El sistema guarda eventos de auditoría en SQLite para:
+
+- accesos administrativos,
+- solicitud y validación de códigos,
+- subida de documentos,
+- firmas realizadas,
+- borrado de documentos.
+
+## Seguridad
+
+- `.env`, base de datos, PDFs y directorios de trabajo están excluidos del repositorio.
+- Las acciones de escritura usan token CSRF.
+- El acceso admin se protege con usuario y hash de contraseña.
+
+## Datos no versionados
+
+No se suben al repositorio:
+
+- `.env`
+- `portafirmas.db`
+- `uploads/`
+- `signed_docs/`
+- `usuarios.xls`
+- PDFs reales
+
+## Despliegue
+
+La guía de despliegue está en:
+
+- [docs/DEPLOYMENT.md](/Users/jose/Library/CloudStorage/OneDrive-DirecciónProvincialdeMelilla/Proyectos/Portafirma-Queipo/docs/DEPLOYMENT.md)
+
+## Evolución del proyecto
+
+El repositorio ya incluye plantillas de issues para:
+
+- bugs,
+- nuevas funcionalidades,
+- tareas técnicas.
+
+## Licencia
+
+Pendiente de definir.
