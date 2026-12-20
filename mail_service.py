@@ -5,7 +5,7 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
 
-def send_email(to_email, subject, body, html_body=None):
+def send_email(to_email, subject, body, html_body=None, *, reply_to=None):
     smtp_user = os.environ.get('SMTP_USER')
     smtp_pass = os.environ.get('SMTP_PASS')
     smtp_server = os.environ.get('SMTP_SERVER', 'smtp.gmail.com')
@@ -22,6 +22,8 @@ def send_email(to_email, subject, body, html_body=None):
         msg['From'] = f"Portafirmas Queipo <{sender_email}>"
         msg['To'] = to_email
         msg['Subject'] = subject
+        if reply_to:
+            msg['Reply-To'] = reply_to
         msg.attach(MIMEText(body, 'plain', 'utf-8'))
 
         if html_body:

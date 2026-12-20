@@ -3,6 +3,7 @@ from collections import Counter
 from html import escape
 import os
 
+REPLY_TO = 'je.ies.leopoldoqueipo@edumelilla.es'
 AUTOFIRMA = 'https://firmaelectronica.gob.es/descargas'
 
 
@@ -22,8 +23,9 @@ def actas_message(groups):
         ('Elige tu certificado', 'Permite que el navegador abra AutoFirma y selecciona tu propio certificado. Mantén la ventana abierta hasta que termine el proceso.'),
     ]
     done = 'Al terminar, comprueba que la bandeja indique «No tienes firmas pendientes».'
-    help_text = ('Si falta un grupo, hay un error en el reparto o no puedes firmar, '
-                 'avisa a Jefatura de Estudios o a Dirección antes de continuar.')
+    help_text = ('Si falta un grupo, aparece uno que no te corresponde o tienes problemas para firmar, '
+                 f'responde a este correo. Tu mensaje llegará a Jefatura de Estudios ({REPLY_TO}). '
+                 'Indica el grupo y la materia. No adjuntes actas ni datos del alumnado.')
     button = 'Acceder y firmar mis actas' if count > 1 else 'Acceder y firmar mi acta'
     plain = '\n\n'.join([
         'IES Leopoldo Queipo · Portafirmas', title, ' · '.join(labels), intro,
@@ -58,7 +60,7 @@ IES Leopoldo Queipo <span style="color:#a7e6da;font-weight:normal"> &nbsp; / &nb
 <p style="margin:12px 0 22px"><a href="{AUTOFIRMA}" style="color:#165698">Descargar AutoFirma desde el portal oficial</a></p>
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0">{rows}</table>
 <div style="padding:12px 14px;background:#e6f4f2;color:#075b56;border-left:3px solid #007969">{done}</div>
-<p style="margin:16px 0">{help_text}</p>
+<p style="margin:16px 0">{help_text.replace(REPLY_TO, '<a href="mailto:' + REPLY_TO + '" style="color:#165698;overflow-wrap:anywhere">' + REPLY_TO + '</a>')}</p>
 Gracias por tu colaboración.<br><strong>Equipo Directivo · IES Leopoldo Queipo</strong>
 </td></tr><tr><td style="padding:15px 24px;border-top:1px solid #dfe8ef;font-size:13px;line-height:19px;color:#52687e">
 Si el botón no funciona, abre este enlace en tu navegador.<br>

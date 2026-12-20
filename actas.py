@@ -20,7 +20,7 @@ from flask import Blueprint, current_app, jsonify, render_template, request, ses
 
 from db import get_db, log_audit_event
 from mail_service import send_email
-from actas_email import actas_message
+from actas_email import actas_message, REPLY_TO
 from security import admin_required, error_response, require_admin_api, sanitize_filename
 from user_directory import directory_rows, load_users
 
@@ -238,9 +238,33 @@ def already_sent(db, digest):
 def notify(item):
     email, groups = item
     try:
-        return send_email(email, *actas_message(groups))
+        return send_email(email, *actas_message(groups), reply_to=REPLY_TO)
     except Exception:
         return False
+
+
+def store_acta(db, batch, paths, notifications, people, director, group, emails,
+               original_name, data, digest, actor):
+    doc = str(uuid.uuid4())
+    filename = group.replace(' ', '_')+'_'+sanitize_filename(original_name)[:80]
+    if not filename.lower().endswith('.pdf'):
+        filename += '.pdf'
+    path = Path(current_app.config['UPLOAD_FOLDER']) / (doc+'_'+filename)
+    with path.open('xb') as out:
+        paths.append(path)
+        out.write(data)
+    emails = sorted(set(emails) - {director}, key=people.get) + [director]
+    db.execute('INSERT INTO documents (id,filename,total_signatures) VALUES (?,?,?)',
+               (doc,filename,len(emails)))
+    db.execute('INSERT INTO actas_sent VALUES (?,?,?,?)',(doc,digest,batch,group))
+    for email in emails:
+        db.execute('INSERT INTO signatures (id,document_id,user_name,user_email) VALUES (?,?,?,?)',
+                   (str(uuid.uuid4()),doc,people[email],email))
+        notifications[email].append(group)
+    db.execute("""INSERT INTO audit_logs(actor_type,actor_id,action,target_type,target_id,details_json)
+                  VALUES ('admin',?,'document_upload','document',?,?)""",
+               (actor,doc,json.dumps(dict(lote=batch,grupo=group,
+                  filename=filename,recipient_count=len(emails)))))
 
 
 @actas.post('/api/actas/enviar')
@@ -283,26 +307,8 @@ def send():
                         raise ValueError('El grupo o los módulos de FP han cambiado. Revisa el acta.')
                     data = fp_actas.prepare(data, plan, users, emails)
                 seen.add(digest)
-                doc = str(uuid.uuid4())
-                filename = group.replace(' ', '_')+'_'+sanitize_filename(file.filename)[:80]
-                if not filename.lower().endswith('.pdf'):
-                    filename += '.pdf'
-                path = Path(current_app.config['UPLOAD_FOLDER']) / (doc+'_'+filename)
-                with path.open('xb') as out:
-                    paths.append(path)
-                    out.write(data)
-                emails = sorted(set(emails) - {director}, key=people.get) + [director]
-                db.execute('INSERT INTO documents (id,filename,total_signatures) VALUES (?,?,?)',
-                           (doc,filename,len(emails)))
-                db.execute('INSERT INTO actas_sent VALUES (?,?,?,?)',(doc,digest,batch,group))
-                for email in emails:
-                    db.execute('INSERT INTO signatures (id,document_id,user_name,user_email) VALUES (?,?,?,?)',
-                               (str(uuid.uuid4()),doc,people[email],email))
-                    notifications[email].append(group)
-                db.execute("""INSERT INTO audit_logs(actor_type,actor_id,action,target_type,target_id,details_json)
-                              VALUES ('admin',?,'document_upload','document',?,?)""",
-                           (session.get('admin_username'),doc,json.dumps(dict(lote=batch,grupo=group,
-                              filename=filename,recipient_count=len(emails)))))
+                store_acta(db, batch, paths, notifications, people, director, group, emails,
+                           file.filename, data, digest, session.get('admin_username'))
     except Exception as exc:
         for path in paths:
             path.unlink(missing_ok=True)

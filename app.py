@@ -57,7 +57,10 @@ def enforce_csrf():
         if key.startswith('prueba-') and session.get('admin_username') != director_email(load_users()):
             return error_response('Prueba privada de Dirección.', 403)
     if request.path in {'/storage', '/retriever'}:
-        if app.config['SESSION_COOKIE_SECURE'] and not app.config['SEND_ENABLED']:
+        # El lote programado permite firmar sin habilitar nuevos envíos manuales.
+        if (app.config['SESSION_COOKIE_SECURE'] and not app.config['SEND_ENABLED']
+                and not fetch_one("""SELECT 1 FROM actas_sent a JOIN signatures s ON s.document_id=a.doc_id
+                                  WHERE a.batch LIKE 'scheduled-%' AND s.status='PENDING' LIMIT 1""")):
             return error_response('Intercambio de firmas pausado.', 403)
         return None
     if request.method not in {'POST', 'PUT', 'PATCH', 'DELETE'}:

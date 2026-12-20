@@ -2,7 +2,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-from actas_email import actas_message, AUTOFIRMA
+from actas_email import actas_message, AUTOFIRMA, REPLY_TO
 from actas import notify
 
 
@@ -33,7 +33,9 @@ class ActasEmailTest(unittest.TestCase):
         message = send.call_args.args[0]
         self.assertEqual(message.get_content_type(), 'multipart/alternative')
         self.assertEqual(message['To'], 't@example.invalid')
+        self.assertEqual(message['Reply-To'], REPLY_TO)
         parts = message.get_payload()
         self.assertEqual([p.get_content_type() for p in parts], ['text/plain', 'text/html'])
         for part in parts:
+            self.assertIn(REPLY_TO.encode(), part.get_payload(decode=True))
             self.assertIn(b'https://example.invalid/inbox', part.get_payload(decode=True))
