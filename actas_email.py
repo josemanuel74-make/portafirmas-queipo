@@ -13,6 +13,9 @@ def actas_message(groups):
     title = '1 acta pendiente de firma' if count == 1 else f'{count} actas pendientes de firma'
     subject = title + ' · IES Leopoldo Queipo'
     labels = [g if n == 1 else f'{g} ({n} actas)' for g, n in sorted(Counter(groups).items())]
+    paper = ('También firmaremos las actas en papel. Además de firmarlas digitalmente, '
+             'pasa por Jefatura de Estudios, donde ya están disponibles las copias para su firma. '
+             'No hace falta que imprimas nada.')
     intro = 'Usa un ordenador con AutoFirma actualizado y tu certificado personal de la FNMT en vigor.'
     action = ('Pulsa «Firmar».' if count == 1 else
               'Si todas las actas de la bandeja te corresponden, pulsa «Firmar Todos» y confirma el listado. También puedes firmarlas una a una.')
@@ -28,7 +31,7 @@ def actas_message(groups):
                  'Indica el grupo y la materia. No adjuntes actas ni datos del alumnado.')
     button = 'Acceder y firmar mis actas' if count > 1 else 'Acceder y firmar mi acta'
     plain = '\n\n'.join([
-        'IES Leopoldo Queipo · Portafirmas', title, ' · '.join(labels), intro,
+        'IES Leopoldo Queipo · Portafirmas', title, ' · '.join(labels), paper, intro,
         button + '\n' + inbox, 'Descargar AutoFirma desde el portal oficial\n' + AUTOFIRMA,
         *[f'{i}. {heading}\n{text}' for i, (heading, text) in enumerate(steps, 1)],
         done, help_text, 'Gracias por tu colaboración.\nEquipo Directivo · IES Leopoldo Queipo',
@@ -54,6 +57,7 @@ IES Leopoldo Queipo <span style="color:#a7e6da;font-weight:normal"> &nbsp; / &nb
 <tr><td style="padding:24px;font-size:15px;line-height:22px">
 <h1 style="font-size:25px;line-height:31px;color:#123358;margin:0 0 12px">{title}</h1>
 {chips}
+<p style="padding:12px 14px;background:#fff5da;color:#63470b;border-left:3px solid #bd8100">{paper}</p>
 <p style="margin:12px 0 16px">{intro}</p>
 <table role="presentation" cellspacing="0" cellpadding="0"><tr><td bgcolor="#006b60" style="border-radius:7px;mso-padding-alt:13px 20px">
 <a href="{url}" style="display:inline-block;padding:13px 20px;color:white;font-size:16px;font-weight:bold;text-decoration:none">{button}</a></td></tr></table>

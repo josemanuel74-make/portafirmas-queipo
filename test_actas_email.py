@@ -37,5 +37,7 @@ class ActasEmailTest(unittest.TestCase):
         parts = message.get_payload()
         self.assertEqual([p.get_content_type() for p in parts], ['text/plain', 'text/html'])
         for part in parts:
+            self.assertIn('en papel'.encode(), part.get_payload(decode=True))
+            self.assertIn('Jefatura de Estudios'.encode(), part.get_payload(decode=True))
             self.assertIn(REPLY_TO.encode(), part.get_payload(decode=True))
             self.assertIn(b'https://example.invalid/inbox', part.get_payload(decode=True))
