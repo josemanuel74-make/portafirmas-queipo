@@ -59,6 +59,11 @@
         <div id="dashboard-feedback" class="feedback" style="display: none;"></div>
 
         <div class="metrics" id="totals"></div>
+        <section class="section-card" style="margin:1rem 0" aria-labelledby="archive-title">
+            <h2 class="subtle-heading" id="archive-title">Descargar actas terminadas</h2>
+            <p class="section-intro">El ZIP reúne todas las actas con todas las firmas, independientemente de los filtros. Cada PDF conserva sus firmas y se identifica por grupo y evaluación.</p>
+            <div id="archives" style="display:flex;flex-wrap:wrap;gap:1rem;align-items:center;margin-top:1rem" role="status"></div>
+        </section>
         <div class="tools">
           <input type="search" id="findDoc" placeholder="Documento, nombre o correo" aria-label="Buscar envíos">
           <select id="state" aria-label="Estado de firma"><option value="">Todos los estados</option><option value="pending">Solo pendientes</option><option value="done">Completados</option></select>
@@ -207,6 +212,26 @@
 
             documents=data;
             renderDashboard();
+            const archives=byId('archives');
+            archives.replaceChildren();
+            const counts=await fetch('/api/actas/terminadas');
+            if(!counts.ok){
+                archives.textContent='No se pudieron consultar las actas terminadas.';
+                return;
+            }
+            const amounts=await counts.json();
+            for(const [key,label] of [['oficiales','Actas oficiales'],['pruebas','Pruebas privadas de Dirección']]){
+                if(!(key in amounts))continue;
+                const count=amounts[key];
+                const item=document.createElement(count?'a':'span');
+                item.textContent=count?label+' · Descargar ZIP ('+count+')':label+' · Ninguna terminada';
+                if(count){
+                    item.href='/api/actas/terminadas/'+key+'.zip';
+                    item.className='btn-primary';
+                    item.style.cssText='width:auto;margin:0;text-decoration:none;background:'+(key==='pruebas'?'#475569':'#1559ac');
+                }
+                archives.append(item);
+            }
         }
 
         function renderDashboard(){

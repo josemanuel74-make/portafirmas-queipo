@@ -2,7 +2,9 @@
 import hashlib
 import fp_actas
 from fenicia_slots import DIRECTOR_NAME
-from flask import Response
+from tempfile import SpooledTemporaryFile
+from zipfile import ZipFile
+from flask import Response, send_file
 import json
 import os
 import re
@@ -382,3 +384,100 @@ def trial_send():
     except Exception:
         sent = False
     return jsonify(count=len(items), notified=bool(sent))
+
+
+def completed_minutes():
+    """Only final aggregate revisions, never drafts or individual signatures."""
+    owner = session.get('admin_username') == director_email(load_users())
+    result = {'oficiales': []}
+    if owner:
+        result['pruebas'] = []
+    with get_db() as db:
+        rows = db.execute("""
+            SELECT d.id,d.filename,d.current_signed_filename,d.current_revision,a.batch,a.grupo
+            FROM actas_sent a JOIN documents d ON d.id=a.doc_id
+            JOIN signatures s ON s.document_id=d.id
+            WHERE d.total_signatures>0 AND d.current_revision=d.total_signatures
+              AND d.current_signed_filename IS NOT NULL
+            GROUP BY d.id
+            HAVING COUNT(*)=d.total_signatures
+               AND SUM(CASE WHEN s.status='SIGNED' THEN 1 ELSE 0 END)=d.total_signatures
+            ORDER BY a.grupo,d.upload_date,d.id
+        """)
+        for row in rows:
+            private = row['batch'].startswith('prueba-') or row['id'].startswith('prueba-')
+            if not private or owner:
+                result['pruebas' if private else 'oficiales'].append(row)
+    return result
+
+
+def archive_name(group, text, trial, used):
+    group = re.sub(r'[^A-Za-z0-9_-]+', '_', group).strip('_')
+    title = normalize(text)
+    year = re.search(r'\b(?:CURSO(?: ACADEMICO)?|ANO ACADEMICO) (20\d\d) (20\d\d)\b', title)
+    period = re.search(r'\b([123]) EVALUACION\b', title)
+    if period:
+        label = period[1] + 'a_evaluacion'
+    elif 'EXTRAORDINARIA' in title:
+        label = 'extraordinaria'
+    elif 'ORDINARIA' in title:
+        label = 'ordinaria'
+    elif 'EVALUACION FINAL' in title:
+        label = 'evaluacion_final'
+    else:
+        label = 'evaluacion_sin_identificar'
+    if year:
+        label += '_' + year[1] + '-' + year[2]
+    base = ('PRUEBA_' if trial else '') + (group or 'grupo') + '_' + label
+    name = base + '.pdf'
+    number = 1
+    while name.casefold() in used:
+        number += 1
+        name = f'{base}_{number}.pdf'
+    used.add(name.casefold())
+    return name
+
+
+@actas.get('/api/actas/terminadas')
+def finished_counts():
+    error = require_admin_api()
+    if error:
+        return error
+    return jsonify({key: len(rows) for key, rows in completed_minutes().items()})
+
+
+@actas.get('/api/actas/terminadas/<kind>.zip')
+def finished_zip(kind):
+    error = require_admin_api()
+    if error:
+        return error
+    rows = completed_minutes().get(kind)
+    if not rows:
+        return error_response('No hay actas terminadas disponibles.', 404)
+    folder = Path(current_app.config['SIGNED_FOLDER']).resolve()
+    stream = SpooledTemporaryFile(max_size=8 * MB)
+    used = set()
+    try:
+        with ZipFile(stream, 'w') as archive:
+            for row in rows:
+                filename = row['current_signed_filename']
+                prefix = f"{row['id']}_rev_{row['current_revision']}_SIGNED_"
+                path = folder / filename
+                if (not filename.startswith(prefix) or path.parent != folder
+                        or path.is_symlink() or not path.is_file()):
+                    raise ValueError('Revisión no disponible')
+                data = path.read_bytes()
+                if not data.startswith(b'%PDF-') or b'%%EOF' not in data[-2048:]:
+                    raise ValueError('PDF incompleto')
+                group = row['grupo']
+                modality = re.search(r'_(Ciencias|Humanidades)\.pdf$', row['filename'], re.I)
+                if modality:
+                    group += '_' + modality[1].title()
+                name = archive_name(group, pdf_text(data), kind == 'pruebas', used)
+                archive.writestr(name, data)
+        stream.seek(0)
+        return send_file(stream, mimetype='application/zip', as_attachment=True,
+                         download_name=f'Actas-{kind}-terminadas.zip')
+    except (ValueError, OSError, subprocess.TimeoutExpired):
+        stream.close()
+        return error_response('No se pudo preparar el ZIP completo. Revisa los PDF firmados.', 409)
