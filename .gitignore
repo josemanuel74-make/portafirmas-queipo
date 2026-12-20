@@ -15,3 +15,5 @@ directorio-*.json
 identity.key
 identity.json
 *.xls
+
+pending-holder.tag

@@ -95,3 +95,38 @@ class SessionTest(unittest.TestCase):
                 self.assertEqual(json.loads(db.execute('SELECT details_json FROM audit_logs').fetchone()[0])['reason'],
                                  'different_holder')
         self.mail.assert_not_called()
+
+
+class PendingIdentityTests(unittest.TestCase):
+
+    def setUp(self):
+        IdentityTests.setUp(self)
+        self.account = person('Pérez, Ejemplo', 'ejemplo@example.org')
+        handle = identity.account_tag(self.key, self.account)
+        (self.store / 'pending-holder.tag').write_text(handle, encoding='ascii')
+
+    def certificate(self, given='EJEMPLO', surname='PEREZ SEGUNDO', serial='IDCES-00000001R'):
+        return SimpleNamespace(subject=x509.Name([
+            x509.NameAttribute(x509.NameOID.SERIAL_NUMBER, serial),
+            x509.NameAttribute(x509.NameOID.GIVEN_NAME, given),
+            x509.NameAttribute(x509.NameOID.SURNAME, surname),
+        ]))
+
+    def test_only_named_account(self):
+        self.assertEqual(identity.require_holder(self.certificate(), self.account), 'pending_name')
+        for change in (dict(active=False), dict(email='otra@example.org'), dict(nombre='Pérez, Otro')):
+            with self.assertRaises(identity.IdentityError):
+                identity.require_holder(self.certificate(), dict(self.account, **change))
+
+    def test_wrong_name_wrong_identifier_or_other_account(self):
+        for change in (dict(given='Ejemplos'), dict(surname='Otro'), dict(serial='IDCES-00000000T'),
+                       dict(serial='00000001T')):
+            with self.assertRaises(identity.IdentityError):
+                identity.require_holder(self.certificate(**change), self.account)
+
+    def test_normal_enrollment_takes_precedence(self):
+        handle, proof = identity.binding(self.key, self.account, '00000002W')
+        (self.store / 'identity.json').write_text(json.dumps({handle: proof}))
+        with self.assertRaises(identity.IdentityError):
+            identity.require_holder(self.certificate(), self.account)
+        self.assertEqual(identity.require_holder(self.certificate(serial='00000002W'), self.account), 'document_id')

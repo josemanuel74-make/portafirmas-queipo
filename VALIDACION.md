@@ -46,3 +46,15 @@ El registro no contiene documentos de identidad en claro. Los PDF firmados sí i
 el certificado de su titular. Las cuentas nuevas, ambiguas o con cambios en el nombre
 o correo quedan pendientes hasta regenerar los vínculos. La aplicación bloquea la firma
 si no encuentra una referencia. Las firmas anteriores se conservan.
+
+## Excepción individual mientras se verifica la ficha
+
+El archivo privado opcional `pending-holder.tag` en la carpeta de identidad contiene un
+único identificador de cuenta calculado con `account_tag` y la clave de la instalación.
+Solo se aplica a esa ficha activa si aún no tiene referencia. Se comprueban el certificado,
+el formato del identificador y la coincidencia del nombre y apellido registrados con el
+inicio de los campos personales correspondientes del certificado, por palabras completas.
+Se permiten nombres adicionales y segundos apellidos. También se rechaza un identificador
+vinculado a otra cuenta. Esta comprobación no distingue a todos los homónimos.
+La auditoría distingue `pending_name` de `document_id`. La vinculación ordinaria tiene
+prioridad en cuanto se importa. Retira el archivo al finalizar la excepción.

@@ -172,9 +172,10 @@ def validate_submission(previous, signed, revision, *, account):
                        [s.pkcs7_content for s in before] != [s.pkcs7_content for s in after[:-1]]):
             raise Rejected('document')
         leaf = verify_certificate(after[-1])
-        require_holder(leaf, account)
+        method = require_holder(leaf, account)
         if appearance(previous) != appearance(signed):
             raise Rejected('document')
+        return method
     except IdentityError as exc:
         raise Rejected(exc.reason) from None
     except Rejected:

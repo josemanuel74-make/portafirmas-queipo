@@ -571,8 +571,9 @@ def save_signed(sig_id):
 
     try:
         account = get_allowed_user_map().get(session['user_email'])
-        validate_submission(Path(build_current_document_path(doc)).read_bytes(), signed_bytes,
-                            current_revision, account=account)
+        identity_method = validate_submission(
+            Path(build_current_document_path(doc)).read_bytes(), signed_bytes,
+            current_revision, account=account)
     except Rejected as exc:
         log_audit_event('signature_rejected', 'signer', sig['user_email'], 'signature', sig_id,
                         status='FAILURE', details={'reason': exc.reason, 'document_id': doc['id']})
@@ -611,7 +612,8 @@ def save_signed(sig_id):
         actor_id=sig['user_email'],
         target_type='signature',
         target_id=sig_id,
-        details={"document_id": sig['document_id'], "revision": next_revision},
+        details={"document_id": sig['document_id'], "revision": next_revision,
+                 "identity_method": identity_method},
     )
     return jsonify(status="success", signed_url="/signed/"+aggregate_filename)
 
