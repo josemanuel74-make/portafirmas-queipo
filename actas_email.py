@@ -24,7 +24,7 @@ def actas_message(groups):
     ]
     done = 'Al terminar, comprueba que la bandeja indique «No tienes firmas pendientes».'
     help_text = ('Si falta un grupo, aparece uno que no te corresponde o tienes problemas para firmar, '
-                 f'responde a este correo. Tu mensaje llegará a Jefatura de Estudios ({REPLY_TO}). '
+                 f'escribe a Jefatura de Estudios a la dirección {REPLY_TO}. '
                  'Indica el grupo y la materia. No adjuntes actas ni datos del alumnado.')
     button = 'Acceder y firmar mis actas' if count > 1 else 'Acceder y firmar mi acta'
     plain = '\n\n'.join([
