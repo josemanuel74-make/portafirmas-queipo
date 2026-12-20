@@ -73,6 +73,17 @@
 <p>{{ draft.files|length }} actas ordinarias, incluidas las de FP. Las pendientes quedan fuera.</p>
 <button type="button" class="solid" id="draft">Abrir borrador para revisar</button>
 <p id="progress" role="status"></p>
+<div id="batchReview" hidden>
+<strong id="batchTotals"></strong>
+<p>Se incluyen las actas cuyo reparto coincide con el borrador comprobado. Los cambios manuales y las incidencias se revisan aparte.</p>
+<details id="batchNotes" hidden>
+<summary>Ver excepciones y nombres del PDF sin firma asignada</summary>
+<ul id="noteList"></ul>
+</details>
+<p id="individual" role="status"></p>
+<button type="button" class="solid" id="reviewBatch" disabled>Marcar como revisadas</button>
+<small> Esta acción no envía solicitudes.</small>
+</div>
 <script type="application/json" id="draft-data">{{ draft|tojson }}</script>
 </section>
 {% endif %}
@@ -113,7 +124,7 @@
 </section>
 </details>
 </template>
-<script defer src="/static/js/actas.js?v=6"></script>
+<script defer src="/static/js/actas.js?v=7"></script>
 {% endif %}
     <script>
         const csrfToken = document.querySelector('meta[name="csrf-token"]').content;

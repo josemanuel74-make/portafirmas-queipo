@@ -18,7 +18,53 @@
     if(!res.ok) throw Error(data.error||'Error al procesar el lote.');
     return data;
  }
+ function eligible(r){
+    const c=r.comparison;
+    if(!r.checkedDraft||r.edited||r.pending||!r.digest||!r.selected.has(directory.director)||
+       r.group.value!==prepared.get(r.file)||r.fpError||r.review.disabled)return false;
+    if(c.fp)return c.group===r.group.value;
+    return c.named&&c.teaching&&c.emails.length===r.selected.size&&c.emails.every(e=>r.selected.has(e));
+ }
+ function bulkSummary(){
+    const panel=el('batchReview');
+    if(!panel)return;
+    const draftRows=records.filter(r=>prepared.has(r.file));
+    panel.hidden=busy||loading||!draftRows.length;
+    if(panel.hidden)return;
+    const candidates=draftRows.filter(r=>!ready(r)&&eligible(r));
+    const individual=records.filter(r=>!ready(r)&&!eligible(r));
+    const button=el('reviewBatch');
+    button.disabled=!candidates.length;
+    button.textContent=candidates.length?'Marcar '+candidates.length+' como revisadas':'Sin actas para revisión conjunta';
+    const people=new Set(draftRows.flatMap(r=>[...r.selected]));
+    const signatures=draftRows.reduce((n,r)=>n+r.selected.size,0);
+    el('batchTotals').textContent=draftRows.length+' actas del borrador · '+people.size+' firmantes · '+signatures+' firmas';
+    el('individual').textContent=individual.length?'Revisión individual pendiente · '+individual.map(r=>r.file.name).join(', '):'';
+    const details=new Map();
+    for(const r of draftRows){
+       const c=r.comparison;
+       for(const note of [...(c?.extra||[]),...Object.values(c?.notes||{})]){
+          if(!details.has(note))details.set(note,new Set());
+          details.get(note).add(r.group.value);
+       }
+    }
+    el('batchNotes').hidden=!details.size;
+    el('noteList').replaceChildren(...Array.from(details,([note,groups])=>node('li',note+' · '+[...groups].join(', '))));
+ }
+ if(el('reviewBatch'))el('reviewBatch').onclick=()=>{
+    if(busy||loading)return;
+    for(const r of records){
+       if(!ready(r)&&eligible(r)){
+          r.review.checked=true;
+          r.root.open=false;
+          r.state(false);
+       }
+    }
+    update();
+    el('progress').textContent='Revisión actualizada solo en esta pantalla. No se ha enviado nada.';
+ };
  function update(){
+    bulkSummary();
     const reviewed=records.filter(ready).length;
     el('summary').textContent=reviewed+' de '+records.length+' actas revisadas';
     if(el('draft'))el('draft').disabled=busy||loading||records.length>0;
@@ -41,13 +87,14 @@
     q('.remove').onclick=()=>{
         clearPreview();records.splice(records.indexOf(r),1);root.remove();URL.revokeObjectURL(url);update();
     };
-    function state(){
+    r.state=state;
+    function state(refresh=true){
         const count=r.selected.size;
         review.disabled=!count||!!r.fpError;
         q('.number').textContent=count+' firmantes seleccionados';
         q('.state').textContent=group.value?group.value+' · '+count+(review.checked?' · Revisada':' · Por revisar'):'Falta el grupo';
         root.classList.toggle('ready',review.checked);
-        update();
+        if(refresh)update();
     }
     const fpView=q('.fpview'), build=q('.fpbuild'), status=q('.fpstatus');
     function clearPreview(){
@@ -146,6 +193,7 @@
     }
 
     function edit(){
+        if(r.checkedDraft)r.edited=true;
         review.checked=false;compare();state();
     }
     function member(u){
@@ -179,7 +227,7 @@
         edit();
     }
     group.onchange=reset;q('.reset').onclick=reset;
-    review.onchange=()=>{state();if(ready(r)){root.open=false;next()}};
+    review.onchange=()=>{if(!review.checked)r.edited=true;state();if(ready(r)){root.open=false;next()}};
     search.oninput=()=>{
         const term=normalize(search.value.trim());
         const results=q('.suggestions');results.replaceChildren();
@@ -225,6 +273,7 @@
                 q('.source').textContent='FP · Grupo del PDF · '+group.value+' · Curso 2026-2027';
             }else if(candidates.length===1)group.value=candidates[0];
             reset();
+            r.checkedDraft=Boolean(expected);
         }catch(e){
             q('.state').textContent='Requiere atención';q('.source').textContent=e.message;
         }
@@ -261,7 +310,7 @@
        status.textContent='Comprobando grupos y firmantes…';
        await add(files);
        const ok=records.filter(r=>r.digest&&r.group.value&&r.selected.size).length;
-       status.textContent=ok+' de '+files.length+' actas cargadas con firmantes. Revisa cada una antes de confirmar.';
+       status.textContent=ok+' de '+files.length+' actas cargadas con firmantes.';
     }catch(e){status.textContent=e.message}
     finally{busy=false;el('work').disabled=false;update()}
  };
