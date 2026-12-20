@@ -19,6 +19,51 @@
             <a href="#" id="admin-logout-link" style="margin-left: auto;">Cerrar Administración</a>
         </nav>
 <h1>Actas de evaluación</h1>
+{% if trial_owner %}
+<section class="record" style="border:2px solid #2563eb;padding:1.4rem;background:#f5f9ff">
+<h2>Prueba privada de Dirección</h2>
+<p>Primera evaluación · 46 actas ordinarias y 20 de FP con casillas. Se excluyen las pendientes.</p>
+<p>Único firmante y destinatario del aviso <strong>{{ trial_owner }}</strong></p>
+<p>Selecciona los 66 PDF de <strong>Impresión y revisión → Por grupo</strong>. Se conservarán todas las casillas. Esta prueba no impedirá el envío oficial posterior.</p>
+<label for="trial-files">Seleccionar las actas de prueba</label>
+<input id="trial-files" type="file" accept=".pdf" multiple>
+<p id="trial-status" role="status">No se enviará nada hasta que confirmes.</p>
+<button type="button" class="solid" id="trial-submit" disabled>Enviarme las 66 actas solo a mí</button>
+<a id="trial-inbox" href="/inbox" hidden>Abrir mi bandeja de firma</a>
+</section>
+<script>
+(() => {
+ const owner = {{ trial_owner|tojson }};
+ const picker = document.getElementById('trial-files');
+ const send = document.getElementById('trial-submit');
+ const status = document.getElementById('trial-status');
+ picker.onchange = () => {
+    send.disabled = picker.files.length !== 66;
+    status.textContent = picker.files.length + ' de 66 archivos seleccionados.';
+ };
+ send.onclick = async () => {
+    if (picker.files.length !== 66 || !confirm('¿Crear 66 solicitudes de prueba únicamente para ' + owner + '? Recibirás un único aviso.')) return;
+    send.disabled = picker.disabled = true;
+    const body = new FormData();
+    body.append('confirm',owner);
+    for(const f of picker.files) body.append('file',f);
+    status.textContent = 'Comprobando las 66 actas…';
+    try {
+       const response = await fetch('/api/actas/prueba-direccion',{method:'POST',body,headers:{'X-CSRF-Token':document.querySelector('meta[name="csrf-token"]').content}});
+       const data = await response.json();
+       if (!response.ok && response.status !== 409) throw new Error(data.error);
+       status.textContent = data.error || ('66 solicitudes creadas solo para ti. ' + (data.notified ? 'Aviso enviado.' : 'No se pudo enviar el aviso. Entra directamente en tu bandeja.'));
+       send.hidden = true;
+       document.getElementById('trial-inbox').hidden = false;
+    } catch (e) {
+       status.textContent = e.message + ' Comprueba tu bandeja antes de repetir.';
+       send.disabled = picker.disabled = false;
+    }
+ };
+})();
+</script>
+{% else %}
+
 <p class="hint">Añade un PDF por acta. En FP puedes preparar y descargar una copia con casillas sin enviar avisos. Revisa el grupo y los firmantes antes de confirmar.</p>
 <fieldset id="work" disabled>
 <label id="drop" tabindex="0" role="button">Arrastra aquí los PDF de Fenicia o <u>selecciona archivos</u>
@@ -59,6 +104,7 @@
 </details>
 </template>
 <script defer src="/static/js/actas.js?v=5"></script>
+{% endif %}
     <script>
         const csrfToken = document.querySelector('meta[name="csrf-token"]').content;
         document.getElementById('admin-logout-link').onclick = async (event) => {

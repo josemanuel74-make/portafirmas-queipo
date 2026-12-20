@@ -21,7 +21,7 @@ El proyecto está orientado a un flujo de portafirmas interno:
 - Firma múltiple sobre un documento compartido.
 - Control de concurrencia para evitar sobrescribir firmas si dos usuarios intentan firmar una versión antigua.
 - Dashboard administrativo con estado de firmas y auditoría.
-- Protección CSRF y credenciales admin con hash.
+- Protección CSRF y códigos de acceso de un solo uso.
 
 ## Arquitectura
 
@@ -62,8 +62,9 @@ cp .env.example .env
 2. Rellena las variables necesarias:
 
 - `SECRET_KEY`
-- `ADMIN_USERNAME`
-- `ADMIN_PASSWORD_HASH`
+- `ADMIN_EMAILS` con los correos institucionales autorizados separados por comas
+- `SEND_ENABLED=0` mantiene pausados los envíos a firma
+- `PUBLIC_BASE_URL` con la URL HTTPS del servicio en producción
 - `SMTP_SERVER`
 - `SMTP_PORT`
 - `SMTP_USER`
@@ -109,7 +110,7 @@ El sistema guarda eventos de auditoría en SQLite para:
 
 - `.env`, base de datos, PDFs y directorios de trabajo están excluidos del repositorio.
 - Las acciones de escritura usan token CSRF.
-- El acceso admin se protege con usuario y hash de contraseña.
+- El acceso admin se protege con un código por correo de ocho cifras válido durante diez minutos.
 
 ## Datos no versionados
 

@@ -1,5 +1,6 @@
 import os
 import smtplib
+import ssl
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
@@ -24,7 +25,7 @@ def send_email(to_email, subject, body):
         msg.attach(MIMEText(body, 'plain', 'utf-8'))
 
         with smtplib.SMTP(smtp_server, smtp_port, timeout=10) as server:
-            server.starttls()
+            server.starttls(context=ssl.create_default_context())
             server.login(smtp_user, smtp_pass)
             server.send_message(msg)
 
@@ -49,11 +50,9 @@ def send_notification_email(email, name, doc_name):
     return send_email(email, subject, body)
 
 
-def send_login_code_email(email, token):
-    subject = f"Tu código de acceso: {token}"
-    body = (
-        "Hola,\n\n"
-        f"Tu código de acceso para el Portafirmas es: {token}\n\n"
-        "Este código caducará en 10 minutos."
-    )
-    return send_email(email, subject, body)
+def send_login_code_email(email, token, role):
+    area = 'Administración' if role == 'admin' else 'Bandeja de firma'
+    return send_email(email, f'Acceso a Portafirmas · {area}',
+                      f'Código de un solo uso para {area} en Portafirmas Queipo\n\n{token}\n\n'
+                      'Caduca en 10 minutos. Escríbelo en el navegador donde lo pediste. '
+                      'No lo compartas. Si no lo solicitaste, ignora el mensaje.')

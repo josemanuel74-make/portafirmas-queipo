@@ -70,7 +70,10 @@
                     <button class="btn-primary" style="margin: 0; width: auto; padding: 0.5rem 1rem; font-size: 0.875rem;" onclick="logout()">Cerrar Sesión</button>
                 </div>
             </div>
-            <div id="inbox-feedback" class="feedback" style="display: none;"></div>
+            <p style="font-size:.9rem;margin-bottom:1rem">Usa tu propio certificado FNMT de Ciudadano o Sector Público. Portafirmas comprobará que eres el titular antes de guardar la firma.
+                <a href="https://www.sede.fnmt.gob.es/certificados/persona-fisica/verificar-estado" target="_blank" rel="noopener noreferrer">Comprobar mi certificado en la FNMT</a>
+            </p>
+            <div id="inbox-feedback" role="alert" class="feedback" style="display: none;"></div>
             <div id="conflict-actions" style="display: none; margin-top: 0.75rem; margin-bottom: 1rem; gap: 0.75rem; align-items: center;">
                 <button id="btn-open-latest" class="btn-primary" style="margin: 0; width: auto; padding: 0.55rem 1rem;">Abrir versión actual</button>
                 <button id="btn-refresh-inbox" class="btn-primary" style="margin: 0; width: auto; padding: 0.55rem 1rem; background: #64748b;">Recargar bandeja</button>
@@ -115,6 +118,7 @@
             inboxFeedback.textContent = message;
             inboxFeedback.className = `feedback ${type}`;
             inboxFeedback.style.display = 'block';
+            if (type !== 'success') inboxFeedback.scrollIntoView({block:'nearest'});
         }
 
         function clearInboxFeedback() {
@@ -191,7 +195,7 @@
                     currentUserEmail = email;
                     document.getElementById('step-email').style.display = 'none';
                     document.getElementById('step-token').style.display = 'block';
-                    setLoginFeedback('Código enviado. Revisa tu correo.', 'success');
+                    setLoginFeedback(data.message, 'success');
                 } else {
                     setLoginFeedback(data.error || 'No se pudo solicitar el código.');
                 }
@@ -330,7 +334,9 @@
                     completed++;
                 }
             } catch (e) {
-                failure = e.message || 'Firma interrumpida.';
+                const item = batch[completed];
+                failure = 'Lote detenido en ' + (item?.filename || 'el documento actual') + '. ' +
+                    (e.message || 'Firma interrumpida.') + ' Se conservan las firmas anteriores.';
             } finally {
                 if (sticky) AutoScript.setStickySignatory(false);
                 await loadInbox();
@@ -387,6 +393,7 @@
 
         async function signDoc(sigId, isBulk = false) {
             if (isBulk) return runSignature(sigId, true);
+            clearInboxFeedback();
             if (signing) return;
             signing = true;
             try {
@@ -424,6 +431,7 @@
                             data.stamp ? data.extra_params+'signatureRubricImage='+stampImage(data.stamp)+'\n' : data.extra_params,
                             async (signedB64) => {
                                 try {
+                                    if (btn) btn.innerText = 'Validando…';
                                     const saved = await saveSigned(sigId, signedB64, data.base_revision);
                                     const link = document.createElement('a');
                                     link.textContent='Abrir PDF firmado · '+pendingSigMap[sigId].filename;
@@ -438,6 +446,7 @@
                                     }
                                     resolve();
                                 } catch (e) {
+                                    if (!isBulk) setInboxFeedback(e.message || 'Firma interrumpida.', 'error');
                                     reject(e);
                                 }
                             },
@@ -446,10 +455,11 @@
                                     btn.disabled = false;
                                     btn.innerText = 'Firmar';
                                 }
-                                if (!isBulk) {
-                                    setInboxFeedback(`Error de firma: ${message}`);
-                                }
-                                reject(new Error(message));
+                                const msg = /caduc|expir|revoc|not yet valid/i.test(message || '')
+                                    ? 'AutoFirma no acepta el certificado. Comprueba su vigencia o elige otro. El documento sigue pendiente.'
+                                    : (message || 'Firma interrumpida.');
+                                if (!isBulk) setInboxFeedback(msg);
+                                reject(new Error(msg));
                             }
                         );
                     } else {

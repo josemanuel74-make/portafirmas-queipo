@@ -1,13 +1,19 @@
 import json
 import sqlite3
+from contextlib import contextmanager
 
 from flask import current_app, request
 
 
+@contextmanager
 def get_db():
     conn = sqlite3.connect(current_app.config['DATABASE'])
     conn.row_factory = sqlite3.Row
-    return conn
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
 
 
 def init_db():
@@ -78,6 +84,11 @@ def init_db():
             )
             '''
         )
+        conn.execute('''CREATE TABLE IF NOT EXISTS access_codes (
+            role TEXT, email TEXT, browser TEXT, code TEXT, expires INTEGER, tries INTEGER,
+            sent INTEGER, count INTEGER, PRIMARY KEY(role,email))''')
+        conn.execute('''CREATE TABLE IF NOT EXISTS access_limits (
+            client TEXT PRIMARY KEY, hits INTEGER, until_ts INTEGER)''')
         existing_columns = {
             row['name'] for row in conn.execute("PRAGMA table_info(documents)").fetchall()
         }

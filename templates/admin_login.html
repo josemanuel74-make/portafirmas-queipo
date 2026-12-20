@@ -16,79 +16,60 @@
         </nav>
 
         <h1>Acceso de Administración</h1>
-        <p style="color: var(--text-muted)">Identifícate para enviar documentos y consultar el seguimiento.</p>
-        <div id="admin-feedback" class="feedback" style="display: none;"></div>
-
-        <div class="user-selector">
-            <label style="display: block; font-weight: 600; margin-bottom: 0.5rem;">Usuario</label>
-            <input type="text" id="admin-username" value="admin" autocomplete="username">
-        </div>
-
-        <div class="user-selector">
-            <label style="display: block; font-weight: 600; margin-bottom: 0.5rem;">Contraseña</label>
-            <input type="password" id="admin-password" autocomplete="current-password">
-        </div>
-
-        <button class="btn-primary" id="btn-admin-login">Entrar</button>
+        <p>Acceso exclusivo para Dirección y Jefatura de Estudios.</p>
+        <form id="access">
+          <div class="user-selector">
+            <label for="email">Correo institucional</label>
+            <input id="email" name="email" type="email" autocomplete="username" required
+                   placeholder="nombre@edumelilla.es" maxlength="254">
+          </div>
+          <div class="user-selector" id="verification" hidden>
+            <label for="token">Código de 8 cifras</label>
+            <input id="token" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{8}"
+                   maxlength="8" style="letter-spacing:.35em;text-align:center;font-size:1.4rem">
+            <small>Caduca a los 10 minutos. Introdúcelo en este navegador.</small>
+          </div>
+          <p id="feedback" aria-live="polite"></p>
+          <button class="btn-primary" id="submit" type="submit">Recibir código</button>
+          <button type="button" id="change" hidden style="margin-top:1rem">Cambiar correo o solicitar otro código</button>
+        </form>
     </div>
-
     <script>
-        const nextPath = {{ next_path|tojson }};
-        const csrfToken = document.querySelector('meta[name="csrf-token"]').content;
-        const feedback = document.getElementById('admin-feedback');
-
-        function setFeedback(message, type = 'error') {
-            feedback.textContent = message;
-            feedback.className = `feedback ${type}`;
-            feedback.style.display = 'block';
+      const byId = id => document.getElementById(id);
+      const email = byId('email'), token = byId('token'), feedback = byId('feedback');
+      const button = byId('submit'), change = byId('change');
+      function step(verify) {
+        email.readOnly = token.required = verify;
+        byId('verification').hidden = change.hidden = !verify;
+        token.value = '';
+        button.textContent = verify ? 'Entrar en Administración' : 'Recibir código';
+        (verify ? token : email).focus();
+      }
+      change.onclick = () => {
+        step(false);
+        feedback.textContent = 'Espera un minuto entre solicitudes. Usa el último código recibido.';
+      };
+      byId('access').onsubmit = async event => {
+        event.preventDefault();
+        const verify = token.required;
+        button.disabled = change.disabled = true;
+        feedback.textContent = verify ? 'Comprobando…' : 'Solicitando código…';
+        try {
+          const result = await fetch(verify ? '/api/admin/login' : '/api/admin/request', {
+            method:'POST',
+            headers:{'Content-Type':'application/json','X-CSRF-Token':document.querySelector('meta[name="csrf-token"]').content},
+            body:JSON.stringify({email:email.value.trim(), token:token.value})
+          });
+          const data = await result.json();
+          if (!result.ok) throw new Error(data.error);
+          if (verify) location.replace({{ next_path|tojson }});
+          else { step(true); feedback.textContent = data.message; }
+        } catch (error) {
+          feedback.textContent = error.message || 'No se pudo completar el acceso.';
+        } finally {
+          button.disabled = change.disabled = false;
         }
-
-        function clearFeedback() {
-            feedback.textContent = '';
-            feedback.className = 'feedback';
-            feedback.style.display = 'none';
-        }
-
-        async function submitLogin() {
-            clearFeedback();
-            const username = document.getElementById('admin-username').value.trim();
-            const password = document.getElementById('admin-password').value;
-
-            if (!username || !password) {
-                setFeedback('Introduce usuario y contraseña.');
-                return;
-            }
-
-            const btn = document.getElementById('btn-admin-login');
-            btn.disabled = true;
-            btn.textContent = 'Entrando...';
-
-            try {
-                const response = await fetch('/api/admin/login', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'X-CSRF-Token': csrfToken
-                    },
-                    body: JSON.stringify({ username, password })
-                });
-                const data = await response.json();
-                if (!response.ok) {
-                    throw new Error(data.error || 'No se pudo iniciar sesión');
-                }
-                window.location.href = nextPath || '/';
-            } catch (error) {
-                setFeedback(error.message || 'No se pudo iniciar sesión.');
-            } finally {
-                btn.disabled = false;
-                btn.textContent = 'Entrar';
-            }
-        }
-
-        document.getElementById('btn-admin-login').onclick = submitLogin;
-        document.getElementById('admin-password').addEventListener('keydown', (event) => {
-            if (event.key === 'Enter') submitLogin();
-        });
+      };
     </script>
 </body>
 </html>

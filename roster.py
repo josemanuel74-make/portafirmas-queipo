@@ -78,7 +78,7 @@ def api():
             db.execute('INSERT INTO roster_changes(email, profile) VALUES (?,?)',
                        (user['email'], json.dumps(user, ensure_ascii=False)))
             if not user['active']:
-                db.execute('DELETE FROM login_tokens WHERE email=?', (user['email'],))
+                db.execute("DELETE FROM access_codes WHERE role='signer' AND email=?", (user['email'],))
             version += 1
     if request.method == 'POST':
         log_audit_event('profesorado_'+data['action'], 'admin', session.get('admin_username'),

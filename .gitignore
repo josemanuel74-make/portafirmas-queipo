@@ -10,3 +10,8 @@ usuarios.xls
 *.pdf
 
 directorio-*.json
+
+# Datos privados de vinculación de certificados
+identity.key
+identity.json
+*.xls

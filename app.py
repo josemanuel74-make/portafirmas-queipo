@@ -1,21 +1,22 @@
-from datetime import datetime, timedelta
+from datetime import datetime
 import base64
+from pathlib import Path
+from signature_validation import validate_submission, Rejected
+from signer_identity import configured_account, IdentityError
 import fenicia_slots
 import fp_actas
-import hmac
+from access import authenticate
 import json
 import os
-import secrets
 import uuid
 
 from flask import Flask, jsonify, render_template, request, send_from_directory, session
 
 from db import fetch_all, fetch_one, get_db, init_db, log_audit_event
-from mail_service import send_login_code_email, send_notification_email
+from mail_service import send_notification_email
 from security import (
     admin_required,
     allowed_file,
-    check_admin_password,
     error_response,
     get_csrf_token,
     is_admin_authenticated,
@@ -29,7 +30,7 @@ from user_directory import get_allowed_user_map, load_users
 
 
 from roster import roster
-from actas import actas, DIRECTOR_NAME, pdf_text, normalize as normalize_acta
+from actas import director_email, actas, DIRECTOR_NAME, pdf_text, normalize as normalize_acta
 
 app = Flask(__name__)
 app.register_blueprint(roster)
@@ -50,11 +51,29 @@ def file_too_large(_error):
 def enforce_csrf():
     if session.get('user_email') and session['user_email'] not in get_allowed_user_map():
         session.pop('user_email', None)
+    if is_admin_authenticated() and request.endpoint in {
+        'download_file','download_signed_file','delete_document','get_doc_status'}:
+        key = os.path.basename(request.view_args.get('filename') or request.view_args.get('doc_id',''))
+        if key.startswith('prueba-') and session.get('admin_username') != director_email(load_users()):
+            return error_response('Prueba privada de Dirección.', 403)
     if request.path in {'/storage', '/retriever'}:
+        if app.config['SESSION_COOKIE_SECURE'] and not app.config['SEND_ENABLED']:
+            return error_response('Intercambio de firmas pausado.', 403)
         return None
     if request.method not in {'POST', 'PUT', 'PATCH', 'DELETE'}:
         return None
+    if request.endpoint in {'upload_document', 'actas.send'} and not app.config['SEND_ENABLED']:
+        return error_response('Los envíos a firma están pausados.', 403)
     return validate_csrf()
+
+
+@app.after_request
+def response_headers(response):
+    response.headers['Cache-Control'] = 'private, no-store'
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    response.headers['X-Frame-Options'] = 'DENY'
+    response.headers['Referrer-Policy'] = 'no-referrer'
+    return response
 
 
 @app.context_processor
@@ -212,6 +231,8 @@ def dashboard():
 @app.route('/admin/login')
 def admin_login_page():
     next_path = request.args.get('next', '/')
+    if next_path not in ('/', '/dashboard', '/actas', '/profesorado'):
+        next_path = '/'
     return render_template('admin_login.html', next_path=next_path)
 
 
@@ -229,36 +250,19 @@ def get_users():
 
 @app.route('/api/admin/login', methods=['POST'])
 def admin_login():
-    data = request.get_json(silent=True) or {}
-    username = (data.get('username') or '').strip()
-    password = data.get('password') or ''
+    return authenticate('admin', verify=True)
 
-    if not username or not password:
-        return error_response("Usuario y contraseña obligatorios")
 
-    if not hmac.compare_digest(username, app.config['ADMIN_USERNAME']) or not check_admin_password(password):
-        log_audit_event(
-            action='admin_login',
-            actor_type='admin',
-            actor_id=username or None,
-            status='FAILURE',
-            details={"reason": "invalid_credentials"},
-        )
-        return error_response("Credenciales de administrador inválidas", 401)
-
-    session.permanent = True
-    session['is_admin'] = True
-    session['admin_username'] = username
-    log_audit_event(action='admin_login', actor_type='admin', actor_id=username)
-    return jsonify({"status": "success"})
+@app.post('/api/admin/request')
+def admin_request():
+    return authenticate('admin')
 
 
 @app.route('/api/admin/logout', methods=['POST'])
 def admin_logout():
     admin_username = session.get('admin_username')
     log_audit_event(action='admin_logout', actor_type='admin', actor_id=admin_username)
-    session.pop('is_admin', None)
-    session.pop('admin_username', None)
+    session.clear()
     return jsonify({"status": "success"})
 
 
@@ -364,98 +368,12 @@ def upload_document():
 
 @app.route('/api/request_login', methods=['POST'])
 def request_login():
-    data = request.get_json(silent=True) or {}
-    email = normalize_email(data.get('email'))
-    if not email:
-        return error_response("Email required")
-
-    allowed_users = get_allowed_user_map()
-    if email not in allowed_users:
-        log_audit_event(
-            action='request_login_code',
-            actor_type='signer',
-            actor_id=email,
-            status='FAILURE',
-            details={"reason": "email_not_in_directory"},
-        )
-        return error_response("El correo no existe en el directorio de firmantes", 403)
-
-    token = ''.join(str(secrets.randbelow(10)) for _ in range(6))
-    expires_at = datetime.now() + timedelta(minutes=10)
-
-    with get_db() as conn:
-        conn.execute(
-            'INSERT OR REPLACE INTO login_tokens (email, token, expires_at) VALUES (?, ?, ?)',
-            (email, token, expires_at),
-        )
-        conn.commit()
-
-    if send_login_code_email(email, token):
-        log_audit_event(action='request_login_code', actor_type='signer', actor_id=email)
-        return jsonify({"status": "success", "message": "Código enviado"})
-
-    log_audit_event(
-        action='request_login_code',
-        actor_type='signer',
-        actor_id=email,
-        status='FAILURE',
-        details={"reason": "email_delivery_failed"},
-    )
-    return error_response("Error enviando el correo", 500)
+    return authenticate('signer')
 
 
-@app.route('/api/verify_login', methods=['POST'])
+@app.post('/api/verify_login')
 def verify_login():
-    data = request.get_json(silent=True) or {}
-    email = normalize_email(data.get('email'))
-    token = (data.get('token') or '').strip()
-
-    if email not in get_allowed_user_map():
-        return error_response('Cuenta no activa', 403)
-    if not email or not token:
-        return error_response("Email y código son obligatorios")
-
-    with get_db() as conn:
-        row = conn.execute('SELECT token, expires_at FROM login_tokens WHERE email = ?', (email,)).fetchone()
-        if not row:
-            log_audit_event(
-                action='verify_login_code',
-                actor_type='signer',
-                actor_id=email,
-                status='FAILURE',
-                details={"reason": "token_missing"},
-            )
-            return error_response("No token found", 401)
-
-        if datetime.now() > datetime.fromisoformat(row['expires_at']):
-            conn.execute('DELETE FROM login_tokens WHERE email = ?', (email,))
-            conn.commit()
-            log_audit_event(
-                action='verify_login_code',
-                actor_type='signer',
-                actor_id=email,
-                status='FAILURE',
-                details={"reason": "token_expired"},
-            )
-            return jsonify({"error": "Token expired"}), 401
-
-        if row['token'] != token:
-            log_audit_event(
-                action='verify_login_code',
-                actor_type='signer',
-                actor_id=email,
-                status='FAILURE',
-                details={"reason": "token_invalid"},
-            )
-            return error_response("Invalid token", 401)
-
-        conn.execute('DELETE FROM login_tokens WHERE email = ?', (email,))
-        conn.commit()
-
-    session.permanent = True
-    session['user_email'] = email
-    log_audit_event(action='verify_login_code', actor_type='signer', actor_id=email)
-    return jsonify({"status": "success"})
+    return authenticate('signer', verify=True)
 
 
 @app.route('/api/logout', methods=['POST'])
@@ -506,7 +424,9 @@ def get_dashboard_stats():
         ORDER BY d.upload_date DESC
         '''
     )
-    docs = {row['id']: dict(row, signatures=[]) for row in rows}
+    owner = session.get('admin_username') == director_email(load_users())
+    docs = {row['id']: dict(row, signatures=[]) for row in rows
+            if owner or not row['id'].startswith('prueba-')}
     for sig in fetch_all('SELECT document_id,user_name,user_email,status,signature_date FROM signatures ORDER BY user_name = ?, user_name', (DIRECTOR_NAME,)):
         if sig['document_id'] in docs:
             docs[sig['document_id']]['signatures'].append(dict(sig, director=sig['user_name']==DIRECTOR_NAME))
@@ -515,29 +435,7 @@ def get_dashboard_stats():
 
 @app.route('/api/sign/<sig_id>', methods=['POST'])
 def sign_document_api(sig_id):
-    sig, auth_error = get_signature_for_session(sig_id)
-    if auth_error:
-        return auth_error
-
-    with get_db() as conn:
-        conn.execute(
-            '''
-            UPDATE signatures
-            SET status = 'SIGNED', signature_date = ?
-            WHERE id = ?
-            ''',
-            (datetime.now(), sig['id']),
-        )
-        conn.commit()
-
-    log_audit_event(
-        action='sign_document_compat',
-        actor_type='signer',
-        actor_id=sig['user_email'],
-        target_type='signature',
-        target_id=sig['id'],
-    )
-    return jsonify({"status": "success"})
+    return error_response('Es obligatorio firmar con certificado mediante AutoFirma.', 410)
 
 
 @app.route('/api/prepare_signature/<sig_id>')
@@ -547,6 +445,11 @@ def prepare_signature(sig_id):
         return auth_error
     if sig['status'] != 'PENDING':
         return error_response("Esta firma ya no está pendiente", 409)
+
+    try:
+        configured_account(get_allowed_user_map().get(session['user_email']))
+    except IdentityError as exc:
+        return error_response(str(Rejected(exc.reason)), 503 if exc.reason == 'identity_unavailable' else 422)
 
     doc = fetch_one('SELECT * FROM documents WHERE id = ?', (sig['document_id'],))
     if not doc:
@@ -666,57 +569,41 @@ def save_signed(sig_id):
     if not signed_bytes.startswith(b'%PDF'):
         return error_response("El contenido firmado no es un PDF válido")
 
+    try:
+        account = get_allowed_user_map().get(session['user_email'])
+        validate_submission(Path(build_current_document_path(doc)).read_bytes(), signed_bytes,
+                            current_revision, account=account)
+    except Rejected as exc:
+        log_audit_event('signature_rejected', 'signer', sig['user_email'], 'signature', sig_id,
+                        status='FAILURE', details={'reason': exc.reason, 'document_id': doc['id']})
+        return error_response(str(exc), 503 if exc.reason in ('unavailable', 'identity_unavailable') else 422)
+
     next_revision = current_revision + 1
     aggregate_filename = f"{doc['id']}_rev_{next_revision}_SIGNED_{doc['filename']}"
-    file_path = os.path.join(app.config['SIGNED_FOLDER'], aggregate_filename)
-    with open(file_path, 'wb') as file_obj:
-        file_obj.write(signed_bytes)
-
-    with get_db() as conn:
-        refreshed_doc = conn.execute(
-            'SELECT current_revision FROM documents WHERE id = ?',
-            (sig['document_id'],),
-        ).fetchone()
-        latest_revision = refreshed_doc['current_revision'] or 0
-        if latest_revision != current_revision:
-            conn.rollback()
-            if os.path.exists(file_path):
-                os.remove(file_path)
-            log_audit_event(
-                action='sign_document',
-                actor_type='signer',
-                actor_id=sig['user_email'],
-                target_type='signature',
-                target_id=sig_id,
-                status='FAILURE',
-                details={
-                    "document_id": sig['document_id'],
-                    "reason": "race_condition",
-                    "expected_revision": current_revision,
-                    "received_revision": latest_revision,
-                },
-            )
-            return error_response(
-                "El documento ha cambiado mientras se guardaba la firma. Vuelve a abrirlo y firma la versión actual.",
-                409,
-            )
-        conn.execute(
-            '''
-            UPDATE signatures
-            SET status = 'SIGNED', signature_date = ?
-            WHERE id = ?
-            ''',
-            (datetime.now(), sig_id),
-        )
-        conn.execute(
-            '''
-            UPDATE documents
-            SET current_signed_filename = ?, current_revision = ?
-            WHERE id = ?
-            ''',
-            (aggregate_filename, next_revision, sig['document_id']),
-        )
-        conn.commit()
+    file_path = Path(app.config['SIGNED_FOLDER']) / aggregate_filename
+    created = False
+    try:
+        with get_db() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            row = conn.execute("""SELECT d.current_revision, s.status, s.user_email FROM signatures s
+                                  JOIN documents d ON d.id=s.document_id
+                                  WHERE s.id=? AND d.id=?""", (sig_id, doc['id'])).fetchone()
+            if (not row or row['status'] != 'PENDING' or (row['current_revision'] or 0) != current_revision
+                    or normalize_email(row['user_email']) != session['user_email']
+                    or get_allowed_user_map().get(session['user_email']) != account):
+                return error_response(
+                    'El documento ha cambiado. Vuelve a abrirlo y firma la versión actual.', 409)
+            with file_path.open('xb') as stream:
+                created = True
+                stream.write(signed_bytes)
+            conn.execute("UPDATE signatures SET status='SIGNED', signature_date=? WHERE id=?",
+                         (datetime.now(), sig_id))
+            conn.execute("UPDATE documents SET current_signed_filename=?, current_revision=? WHERE id=?",
+                         (aggregate_filename, next_revision, doc['id']))
+    except Exception:
+        if created:
+            file_path.unlink(missing_ok=True)
+        raise
 
     log_audit_event(
         action='sign_document',
@@ -895,4 +782,4 @@ def download_signed_file(filename):
 
 
 if __name__ == '__main__':
-    app.run(debug=True, host=app.config['HOST'], port=app.config['PORT'])
+    app.run(debug=False, host=app.config['HOST'], port=app.config['PORT'])

@@ -17,3 +17,4 @@ xlrd==2.0.2
 pypdf==7.4.2
 reportlab==5.1.3
 pillow==13.0.0
+pyHanko==0.38.2

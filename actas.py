@@ -126,7 +126,8 @@ def compare_roster(data, users, full_directory, text=None):
 @actas.get('/actas')
 @admin_required
 def page():
-    return render_template('actas.html')
+    trial = private_trial()
+    return render_template('actas.html', trial_owner=trial['owner'] if trial else None)
 
 
 @actas.route('/api/actas', methods=['GET', 'POST'])
@@ -269,3 +270,71 @@ def send():
     log_audit_event('actas_enviadas','admin',session.get('admin_username'),'lote',batch,
                     details={'actas':len(files),'avisos_fallidos':failures})
     return jsonify(count=len(files), people=len(notifications), failures=failures)
+
+
+def private_trial():
+    """Only the configured director can request this exact, prechecked PDF set."""
+    path = Path(__file__).with_name('directorio-prueba.json')
+    if current_app.config['SEND_ENABLED'] or not path.is_file():
+        return None
+    trial = json.loads(path.read_text(encoding='utf8'))
+    if (session.get('admin_username') == trial['owner'] == director_email(load_users())
+            and len(trial['files']) == 66):
+        return trial
+    return None
+
+
+@actas.post('/api/actas/prueba-direccion')
+def trial_send():
+    error = require_admin_api()
+    if error:
+        return error
+    trial = private_trial()
+    if not trial:
+        return error_response('Prueba no disponible para esta cuenta.', 403)
+    owner = trial['owner']
+    expected = trial['files']
+    files = request.files.getlist('file')
+    if (set(request.files) != {'file'} or len(files) != len(expected)
+            or request.form.to_dict(flat=False) != {'confirm': [owner]}):
+        return error_response('Revisa el lote y la cuenta de Dirección.')
+    items = {}
+    for file in files:
+        data = file.read(16 * MB + 1)
+        digest = hashlib.sha256(data).hexdigest()
+        if digest in items or digest not in expected or file.filename != expected[digest][0]:
+            return error_response('Selecciona solo las 66 actas individuales de la carpeta «Por grupo».')
+        items[digest] = data
+    batch = 'prueba-' + uuid.uuid4().hex
+    paths = []
+    try:
+        with get_db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            if db.execute("""SELECT 1 FROM actas_sent a JOIN documents d ON a.doc_id=d.id
+                             WHERE a.batch LIKE 'prueba-%' LIMIT 1""").fetchone():
+                return error_response('La prueba ya se creó. Comprueba tu bandeja.', 409)
+            for digest, (name, group) in expected.items():
+                doc = 'prueba-' + str(uuid.uuid4())
+                filename = 'PRUEBA_' + sanitize_filename(name)
+                path = Path(current_app.config['UPLOAD_FOLDER']) / (doc + '_' + filename)
+                with path.open('xb') as out:
+                    paths.append(path)
+                    out.write(items[digest])
+                db.execute('INSERT INTO documents (id,filename,total_signatures) VALUES (?,?,1)', (doc,filename))
+                db.execute('INSERT INTO actas_sent VALUES (?,?,?,?)', (doc,'prueba:'+digest,batch,group))
+                db.execute('INSERT INTO signatures (id,document_id,user_name,user_email) VALUES (?,?,?,?)',
+                           (str(uuid.uuid4()),doc,DIRECTOR_NAME,owner))
+            db.execute("""INSERT INTO audit_logs(actor_type,actor_id,action,target_type,target_id,details_json)
+                          VALUES ('admin',?,'prueba_direccion','lote',?,?)""",
+                       (owner,batch,json.dumps({'actas':len(items),'recipient_count':1})))
+    except Exception:
+        for path in paths:
+            path.unlink(missing_ok=True)
+        raise
+    url = current_app.config['PUBLIC_BASE_URL'] + '/inbox'
+    try:
+        sent = send_email(owner, 'Prueba privada de Dirección · 66 actas',
+                          f'Las 66 actas de prueba están en tu bandeja. Solo tú puedes firmarlas.\n{url}')
+    except Exception:
+        sent = False
+    return jsonify(count=len(items), notified=bool(sent))

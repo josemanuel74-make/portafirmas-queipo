@@ -32,8 +32,9 @@ cp .env.example .env
 Configura en `.env`:
 
 - `SECRET_KEY`
-- `ADMIN_USERNAME`
-- `ADMIN_PASSWORD_HASH`
+- `ADMIN_EMAILS` con los correos institucionales autorizados separados por comas
+- `SEND_ENABLED=0` mantiene pausados los envíos a firma
+- `PUBLIC_BASE_URL` con la URL HTTPS del servicio en producción
 - `SMTP_SERVER`
 - `SMTP_PORT`
 - `SMTP_USER`
@@ -125,3 +126,20 @@ por un canal seguro junto a `app.py` y reinicia el servicio. No los añadas a Gi
   de correo y nombre impreso), `religion` (correo, nombre, casilla, sello y nota)
   y `educacion_fisica` (correo y nombre para la firma sin sello visible).
   Conserva la configuración del centro al migrar y comprueba las casillas antes del envío.
+
+## Administración sin contraseña
+
+Genera un secreto aleatorio para cada instalación con `python3 -c 'import secrets; print(secrets.token_urlsafe(48))'`.
+Guárdalo exclusivamente en `.env` como `SECRET_KEY`. Configura `ADMIN_EMAILS` con las direcciones
+individuales de Dirección y Jefatura autorizadas. Esta lista es independiente del estado docente.
+Reinicia el servicio tras modificarla. Administración usa `/admin/login` y la bandeja `/inbox`.
+Los códigos son personales, de un solo uso, para el mismo navegador y caducan en diez minutos.
+Hay cinco intentos por código y hasta tres solicitudes seguidas por cuenta.
+El acceso administrativo dura una hora.
+
+Para publicar, configura `PUBLIC_BASE_URL` con el origen HTTPS sin rutas. El proxy debe conservar
+el encabezado Host y limitar las peticiones de acceso por cliente. Restringe Gunicorn a la interfaz
+local. Comprueba el acceso desde fuera antes de repartir el enlace. Con `SEND_ENABLED=0`
+quedan bloqueadas las altas de envíos generales y de actas. Los códigos de acceso siguen disponibles.
+En HTTPS también se pausa el intercambio temporal de AutoFirma. Antes de habilitar los envíos,
+revisa los límites, la limpieza y la protección de los datos temporales de AutoFirma en el servidor.

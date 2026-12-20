@@ -4,7 +4,7 @@ import secrets
 from functools import wraps
 
 from flask import current_app, jsonify, render_template, request, session
-from werkzeug.security import check_password_hash
+import time
 
 
 def sanitize_filename(filename):
@@ -44,7 +44,9 @@ def validate_csrf():
 
 
 def is_admin_authenticated():
-    return session.get('is_admin') is True
+    return (session.get('is_admin') is True
+            and session.get('admin_username') in current_app.config['ADMIN_EMAILS']
+            and 0 <= time.time() - session.get('admin_since', 0) < 3600)
 
 
 def require_admin_api():
@@ -61,11 +63,3 @@ def admin_required(view_func):
             return render_template('admin_login.html', next_path=next_path), 401
         return view_func(*args, **kwargs)
     return wrapped
-
-
-def check_admin_password(password):
-    password_hash = current_app.config.get('ADMIN_PASSWORD_HASH', '')
-    if password_hash:
-        return check_password_hash(password_hash, password)
-    expected_password = current_app.config['ADMIN_PASSWORD']
-    return hmac.compare_digest(password, expected_password)
