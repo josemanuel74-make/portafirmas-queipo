@@ -1,5 +1,7 @@
 from datetime import datetime, timedelta
 import base64
+import fenicia_slots
+import fp_actas
 import hmac
 import json
 import os
@@ -26,7 +28,12 @@ from settings import apply_app_config, ensure_storage_dirs
 from user_directory import get_allowed_user_map, load_users
 
 
+from roster import roster
+from actas import actas, DIRECTOR_NAME, pdf_text, normalize as normalize_acta
+
 app = Flask(__name__)
+app.register_blueprint(roster)
+app.register_blueprint(actas)
 apply_app_config(app)
 ensure_storage_dirs(app)
 
@@ -36,11 +43,15 @@ with app.app_context():
 
 @app.errorhandler(413)
 def file_too_large(_error):
-    return error_response("El archivo supera el tamaño máximo permitido de 16MB", 413)
+    return error_response("Se ha superado el límite de carga. Divide el envío en lotes más pequeños.", 413)
 
 
 @app.before_request
 def enforce_csrf():
+    if session.get('user_email') and session['user_email'] not in get_allowed_user_map():
+        session.pop('user_email', None)
+    if request.path in {'/storage', '/retriever'}:
+        return None
     if request.method not in {'POST', 'PUT', 'PATCH', 'DELETE'}:
         return None
     return validate_csrf()
@@ -129,22 +140,42 @@ def can_access_signed_file(filename):
     return False
 
 
+def get_row_value(row, *keys, default=None):
+    getter = getattr(row, 'get', None)
+    for key in keys:
+        try:
+            value = row[key]
+        except Exception:
+            value = None
+        if value is not None:
+            return value
+        if callable(getter):
+            value = getter(key)
+            if value is not None:
+                return value
+    return default
+
+
 def build_original_document_path(doc):
-    return os.path.join(app.config['UPLOAD_FOLDER'], f"{doc['id']}_{doc['filename']}")
+    document_id = get_row_value(doc, 'id', 'doc_id')
+    filename = get_row_value(doc, 'filename')
+    return os.path.join(app.config['UPLOAD_FOLDER'], f"{document_id}_{filename}")
 
 
 def build_current_document_path(doc):
-    current_signed_filename = doc['current_signed_filename']
+    current_signed_filename = get_row_value(doc, 'current_signed_filename')
     if current_signed_filename:
         return os.path.join(app.config['SIGNED_FOLDER'], current_signed_filename)
     return build_original_document_path(doc)
 
 
 def build_current_document_url(doc):
-    current_signed_filename = doc['current_signed_filename']
+    current_signed_filename = get_row_value(doc, 'current_signed_filename')
     if current_signed_filename:
         return f"/signed/{current_signed_filename}"
-    return f"/uploads/{doc['id']}_{doc['filename']}"
+    document_id = get_row_value(doc, 'id', 'doc_id')
+    filename = get_row_value(doc, 'filename')
+    return f"/uploads/{document_id}_{filename}"
 
 
 def parse_positive_int(value, default, minimum=1, maximum=500):
@@ -153,6 +184,12 @@ def parse_positive_int(value, default, minimum=1, maximum=500):
     except (TypeError, ValueError):
         return default
     return max(minimum, min(parsed, maximum))
+
+
+def get_request_param(name, default=''):
+    if request.method == 'POST':
+        return request.form.get(name, default)
+    return request.args.get(name, default)
 
 
 @app.route('/')
@@ -248,6 +285,18 @@ def upload_document():
     if not isinstance(users_data, list) or not users_data:
         return error_response("Selecciona al menos un firmante")
 
+    # Las actas reconocibles requieren la revisión con Dirección incluida.
+    data = file.read()
+    file.seek(0)
+    try:
+        raw_title = pdf_text(data)
+        if fp_actas.is_fp(raw_title):
+            return error_response('Abre el acta de FP en Actas en lote para preparar sus casillas.', 409)
+        title = normalize_acta(raw_title)
+    except ValueError:
+        title = ''
+    if 'ACTA DE EVALUACION' in title and 'FIRMAS DEL PROFESORADO' in title:
+        return error_response('Acta de Fenicia detectada. Ábrela en Actas en lote para revisar el grupo e incluir al director.', 409)
     allowed_users = get_allowed_user_map()
     unique_recipients = []
     seen_emails = set()
@@ -361,6 +410,8 @@ def verify_login():
     email = normalize_email(data.get('email'))
     token = (data.get('token') or '').strip()
 
+    if email not in get_allowed_user_map():
+        return error_response('Cuenta no activa', 403)
     if not email or not token:
         return error_response("Email y código son obligatorios")
 
@@ -455,7 +506,11 @@ def get_dashboard_stats():
         ORDER BY d.upload_date DESC
         '''
     )
-    return jsonify([dict(row) for row in rows])
+    docs = {row['id']: dict(row, signatures=[]) for row in rows}
+    for sig in fetch_all('SELECT document_id,user_name,user_email,status,signature_date FROM signatures ORDER BY user_name = ?, user_name', (DIRECTOR_NAME,)):
+        if sig['document_id'] in docs:
+            docs[sig['document_id']]['signatures'].append(dict(sig, director=sig['user_name']==DIRECTOR_NAME))
+    return jsonify(list(docs.values()))
 
 
 @app.route('/api/sign/<sig_id>', methods=['POST'])
@@ -504,20 +559,57 @@ def prepare_signature(sig_id):
     with open(file_path, 'rb') as file_obj:
         pdf_b64 = base64.b64encode(file_obj.read()).decode('utf-8')
 
-    fecha_corta = datetime.now().strftime('%d/%m/%Y %H:%M')
-    extra_params = (
-        "signaturePage=1\n"
-        f"layer2Text=Firmado digitalmente por {sig['user_name']}\\nFecha: {fecha_corta}\n"
-        "signaturePositionOnPageLowerLeftX=40\n"
-        "signaturePositionOnPageLowerLeftY=40\n"
-        "signaturePositionOnPageUpperRightX=200\n"
-        "signaturePositionOnPageUpperRightY=100\n"
-    )
+    slot = None
+    acta = fetch_one('SELECT grupo FROM actas_sent WHERE doc_id=?', (doc['id'],))
+    if acta:
+        with open(build_original_document_path(doc), 'rb') as original:
+            data = original.read()
+        boxes = fenicia_slots.positions(data)
+        group, rules = fenicia_slots.exceptions_for(pdf_text(data), boxes)
+        email = normalize_email(sig['user_email'])
+        if group == acta['grupo'] and email in rules:
+            slot, _ = rules[email]
+            if slot is None and fenicia_slots.PHYSICAL_EDUCATION and email == fenicia_slots.PHYSICAL_EDUCATION['correo']:
+                # PAdES without page, coordinates or image leaves the form untouched.
+                extra_params = 'signingReason=Firma de acta de Educacion Fisica en Portafirmas Queipo\n'
+            else:
+                extra_params = fenicia_slots.params(slot)
+        else:
+            slot = fenicia_slots.slot_for(boxes, sig['user_name'], sig['user_name']==DIRECTOR_NAME)
+            if not slot:
+                return error_response('No se ha identificado una casilla segura para tu nombre. Revisa el acta con Dirección.', 409)
+            extra_params = fenicia_slots.params(slot)
+    else:
+        fecha_corta = datetime.now().strftime('%d/%m/%Y %H:%M')
+        inbox_url = f"{app.config['PUBLIC_BASE_URL']}/inbox"
+        visible_signature_text = (
+            "FIRMADO\n"
+            "ELECTRONICAMENTE\n"
+            f"{sig['user_name']}\n"
+            f"{fecha_corta}\n"
+            "PORTAFIRMAS QUEIPO"
+        )
+        extra_params = (
+            "signaturePage=1\n"
+            "signingReason=Documento firmado en Portafirmas Queipo\n"
+            "signaturePositionOnPageLowerLeftX=18\n"
+            "signaturePositionOnPageLowerLeftY=20\n"
+            "signaturePositionOnPageUpperRightX=118\n"
+            "signaturePositionOnPageUpperRightY=156\n"
+            "layer2FontFamily=1\n"
+            "layer2FontSize=7\n"
+            "layer2FontColor=#B71C1C\n"
+            "layer2FontStyle=1\n"
+            f"layer2Text={visible_signature_text}\n"
+            f"layer4Text=Verificacion y acceso: {inbox_url}\n"
+        )
 
     return jsonify({
         "status": "success",
         "pdf_base64": pdf_b64,
         "extra_params": extra_params,
+        "stamp": {"signer":slot.get("signer"), "director":slot["director"], "page":slot["page"], "height":slot["h"],
+                  "when":datetime.now().strftime("%d/%m/%y  ·  %H:%M")} if slot else None,
         "base_revision": doc['current_revision'] or 0,
     })
 
@@ -634,13 +726,39 @@ def save_signed(sig_id):
         target_id=sig_id,
         details={"document_id": sig['document_id'], "revision": next_revision},
     )
-    return jsonify({"status": "success"})
+    return jsonify(status="success", signed_url="/signed/"+aggregate_filename)
 
 
-@app.route('/storage')
-@app.route('/retriever')
+@app.route('/storage', methods=['GET', 'POST'])
+@app.route('/retriever', methods=['GET', 'POST'])
 def dummy_servlets():
-    return "OK"
+    operation = get_request_param('op')
+    item_id = get_request_param('id')
+
+    if operation == 'put':
+        payload = get_request_param('dat')
+        if not item_id or not payload:
+            return ("err-01:=Missing parameters", 400, {'Content-Type': 'text/plain; charset=utf-8'})
+        with get_db() as conn:
+            conn.execute(
+                '''
+                INSERT OR REPLACE INTO intermediate_store (id, payload, created_at)
+                VALUES (?, ?, CURRENT_TIMESTAMP)
+                ''',
+                (item_id, payload),
+            )
+            conn.commit()
+        return ("OK", 200, {'Content-Type': 'text/plain; charset=utf-8'})
+
+    if operation == 'get':
+        if not item_id:
+            return ("err-01:=Missing id", 400, {'Content-Type': 'text/plain; charset=utf-8'})
+        row = fetch_one('SELECT payload FROM intermediate_store WHERE id = ?', (item_id,))
+        if not row:
+            return ("err-06:=No data", 200, {'Content-Type': 'text/plain; charset=utf-8'})
+        return (row['payload'], 200, {'Content-Type': 'text/plain; charset=utf-8'})
+
+    return ("OK", 200, {'Content-Type': 'text/plain; charset=utf-8'})
 
 
 @app.route('/api/delete_doc/<doc_id>', methods=['DELETE'])
@@ -691,9 +809,9 @@ def get_doc_status(doc_id):
         '''
         SELECT id as sig_id, user_name, user_email, status, signature_date
         FROM signatures
-        WHERE document_id = ?
+        WHERE document_id = ? ORDER BY user_name = ?, user_name
         ''',
-        (doc_id,),
+        (doc_id, DIRECTOR_NAME),
     )
     return jsonify([dict(row) for row in rows])
 
@@ -777,4 +895,4 @@ def download_signed_file(filename):
 
 
 if __name__ == '__main__':
-    app.run(debug=True, port=5002)
+    app.run(debug=True, host=app.config['HOST'], port=app.config['PORT'])

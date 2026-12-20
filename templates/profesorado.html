@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token }}">
+    <title>Portafirmas Queipo | Profesorado</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+</head>
+<body>
+    <div class="container wide">
+        <nav class="nav-links">
+            <a href="/">Enviar Nuevo</a>
+            <a href="/actas">Actas en lote</a>
+            <a href="/dashboard">Seguimiento</a>
+            <a href="/profesorado" class="active">Profesorado</a>
+            <a href="/inbox">Bandeja de Firma</a>
+            <a href="#" id="admin-logout-link" style="margin-left: auto;">Cerrar Administración</a>
+        </nav>
+<div class="tools"><h1>Profesorado</h1><button id="new" class="solid">+ Alta de docente</button></div>
+<p class="hint">Curso 2026–2027 · Fenicia · 19/12/2026 · Equipos por unidad y tutorías según la relación de unidades y los horarios. Las adscripciones por puesto y reunión de departamento son orientativas.</p>
+<div id="metrics" class="metrics"></div>
+<details id="scheduleBox">
+<summary>Comparar horarios y revisar sustituciones</summary>
+<p class="hint">Fenicia · 19/12/2026 · Se comparan días, horas y actividades de ambas plantillas, sin contar dos veces un mismo bloque. Solo se sugieren horarios completos idénticos. Puedes comparar manualmente a dos docentes para revisar clases compartidas o codocencia. Una coincidencia por sí sola no acredita una sustitución.</p>
+<div class="tools"><select id="left" aria-label="Primer horario"></select><select id="right" aria-label="Segundo horario"></select></div>
+<div id="comparison"></div>
+<h3 id="scheduleCount">Cargando horarios…</h3>
+<div id="matches"></div>
+</details>
+<div class="tools">
+<input type="search" id="search" placeholder="Nombre, correo o grupo" aria-label="Buscar docente">
+<select id="unit" aria-label="Grupo"></select>
+<select id="department" aria-label="Departamento"></select>
+<select id="filter" aria-label="Estado"><option value="">Todo el personal</option><option>Activos</option><option>Tutores</option><option>Bajas</option><option>Sustituciones</option><option>Sin departamento</option></select>
+</div>
+<p role="status" id="notice"></p>
+<div id="people"></div>
+<dialog id="editor">
+<form id="profile">
+<h2 id="heading"></h2>
+<div id="fields">
+<label>Apellidos y nombre<input type="text" name="nombre" required maxlength="120"></label>
+<label>Correo institucional<input type="email" name="email" required placeholder="nombre@edumelilla.es"></label>
+<label>Departamento<input type="text" list="deps" name="department"></label><datalist id="deps"></datalist>
+<label>Grupos separados por comas<input type="text" name="groups" placeholder="E_1A, E_1B"></label>
+<label>Tutorías separadas por comas<input type="text" name="tutors"></label>
+<p class="hint">Cada tutoría también añade al docente al equipo educativo. Para cambiar el correo, da de baja la ficha y crea una nueva.</p>
+</div>
+<label id="replacement">Sustituto activo<select name="cover"></select></label>
+<p class="hint" id="explain"></p>
+<p role="alert" id="failure"></p>
+<div class="tools"><button type="button" id="cancel">Cancelar</button><button class="solid" id="save">Guardar</button></div>
+</form>
+</dialog>
+<script src="/static/js/roster.js?v=5"></script>
+    <script>
+        const csrfToken = document.querySelector('meta[name="csrf-token"]').content;
+        document.getElementById('admin-logout-link').onclick = async (event) => {
+            event.preventDefault();
+            await fetch('/api/admin/logout', {
+                method: 'POST',
+                headers: { 'X-CSRF-Token': csrfToken }
+            });
+            window.location.href = '/admin/login';
+        };
+    </script>
+</body>
+</html>

@@ -47,7 +47,9 @@
     <div class="container">
         <nav class="nav-links">
             <a href="/">Enviar Nuevo</a>
+            <a href="/actas">Actas en lote</a>
             <a href="/dashboard" class="active">Seguimiento</a>
+            <a href="/profesorado">Profesorado</a>
             <a href="/inbox">Bandeja de Firma</a>
             <a href="#" id="admin-logout-link" style="margin-left: auto;">Cerrar Administración</a>
         </nav>
@@ -56,6 +58,13 @@
         <p style="color: var(--text-muted)">Estado de documentos y auditoría reciente del sistema.</p>
         <div id="dashboard-feedback" class="feedback" style="display: none;"></div>
 
+        <div class="metrics" id="totals"></div>
+        <div class="tools">
+          <input type="search" id="findDoc" placeholder="Documento, nombre o correo" aria-label="Buscar envíos">
+          <select id="state" aria-label="Estado de firma"><option value="">Todos los estados</option><option value="pending">Solo pendientes</option><option value="done">Completados</option></select>
+          <button id="refresh">Actualizar</button>
+        </div>
+        <details style="margin:1rem 0"><summary style="cursor:pointer" id="pendingTitle"></summary><div id="pendingList"></div></details>
         <div class="panel-grid">
             <section class="section-card">
                 <h2 class="subtle-heading">Documentos</h2>
@@ -126,7 +135,7 @@
         </div>
     </div>
 
-    <script src="https://unpkg.com/lucide@latest"></script>
+
     <script>
         const csrfToken = document.querySelector('meta[name="csrf-token"]').content;
         const feedback = document.getElementById('dashboard-feedback');
@@ -175,6 +184,11 @@
             return params.toString();
         }
 
+        let documents = [];
+        const byId=id=>document.getElementById(id);
+        byId('refresh').onclick=()=>loadDashboard().catch(e=>setFeedback(e.message));
+        byId('findDoc').oninput=renderDashboard;
+        byId('state').onchange=renderDashboard;
         async function loadDashboard() {
             const container = document.getElementById('dashboard-items');
             container.innerHTML = '';
@@ -191,8 +205,39 @@
                 return;
             }
 
+            documents=data;
+            renderDashboard();
+        }
+
+        function renderDashboard(){
+            const container=byId('dashboard-items');
+            container.replaceChildren();
+            const q=byId('findDoc').value.trim().toLowerCase(),state=byId('state').value;
+            const data=documents.filter(d=>{
+                const complete=d.signed_count===d.total_signatures;
+                return (!state || (state==='done')===complete) &&
+                  [d.filename,...d.signatures.flatMap(s=>[s.user_name,s.user_email])].some(v=>v.toLowerCase().includes(q));
+            });
+            const total=data.reduce((n,d)=>n+d.total_signatures,0);
+            const signed=data.reduce((n,d)=>n+d.signed_count,0);
+            const pending=new Map();
+            for(const d of data) for(const sig of d.signatures){
+                if(sig.status==='SIGNED') continue;
+                const key=sig.user_email;
+                if(!pending.has(key)) pending.set(key,{name:sig.user_name,files:[]});
+                pending.get(key).files.push(d.filename);
+            }
+            byId('totals').innerHTML=[[data.length,'Documentos'],[data.filter(d=>d.signed_count===d.total_signatures).length,'Completados'],[signed+' / '+total,'Firmas recibidas'],[total-signed,'Firmas pendientes'],[total?Math.round(signed/total*100)+'%':'—','Progreso global']].map(([n,t])=>'<div><b>'+n+'</b>'+t+'</div>').join('');
+            byId('pendingTitle').textContent='Pendientes por docente · '+pending.size+' personas en los documentos mostrados';
+            byId('pendingList').replaceChildren();
+            for(const [mail,r] of [...pending].sort((a,b)=>b[1].files.length-a[1].files.length)){
+                const p=document.createElement('p'), b=document.createElement('b');
+                b.textContent=r.name+' ('+r.files.length+')';
+                p.append(b,' · '+mail,document.createElement('br'),r.files.join(' · '));
+                byId('pendingList').append(p);
+            }
             if (data.length === 0) {
-                container.innerHTML = '<p style="grid-column: 1/-1; text-align:center; padding: 3rem; color: var(--text-muted)">No hay documentos enviados.</p>';
+                container.innerHTML = '<p style="grid-column: 1/-1; text-align:center; padding: 3rem; color: var(--text-muted)">No hay documentos que mostrar.</p>';
                 return;
             }
 
@@ -211,15 +256,15 @@
                         </div>
                         <div style="display: flex; gap: 0.5rem;">
                             <button onclick="window.open('/uploads/${item.id}_${encodeURIComponent(item.filename).replaceAll('%2F', '/')}', '_blank')" class="action-icon" title="Ver original">
-                                <i data-lucide="eye"></i>
+                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 12Q12 -3 22 12Q12 27 2 12Z M15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12"/></svg>
                             </button>
                             ${item.current_signed_filename ? `
                                 <button onclick="window.open('/signed/${item.current_signed_filename}', '_blank')" class="action-icon" title="Descargar versión firmada actual">
-                                    <i data-lucide="download"></i>
+                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3V16M6 10L12 16L18 10M3 16V21H21V16"/></svg>
                                 </button>
                             ` : ''}
                             <button onclick="deleteDoc('${item.id}')" class="action-icon delete-icon" title="Borrar">
-                                <i data-lucide="trash-2"></i>
+                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6H21M9 6V3H15V6M5 6L7 21H17L19 6M10 10V17M14 10V17"/></svg>
                             </button>
                         </div>
                     </div>
@@ -244,9 +289,9 @@
                     </div>
                 `;
                 container.appendChild(card);
-                loadDocUsers(item.id, item.filename);
+                loadDocUsers(item.id, item.signatures, state);
             });
-            lucide.createIcons();
+
         }
 
         async function loadAudit() {
@@ -326,28 +371,19 @@
             }
         }
 
-        async function loadDocUsers(docId, docFilename) {
+        function loadDocUsers(docId, signatures, state) {
             try {
-                const response = await fetch(`/api/doc_status/${docId}`);
-                if (response.status === 401) {
-                    window.location.href = '/admin/login?next=/dashboard';
-                    return;
-                }
-                const signatures = await response.json();
-                if (!response.ok) {
-                    throw new Error(signatures.error || 'No se pudo cargar el estado del documento');
-                }
-
                 const listDiv = document.getElementById(`users-${docId}`);
                 listDiv.innerHTML = '';
 
-                signatures.forEach(sig => {
+                signatures.filter(s=>state!=='pending'||s.status!=='SIGNED')
+                    .sort((a,b)=>Number(a.director)-Number(b.director)||a.status.localeCompare(b.status)).forEach(sig => {
                     const item = document.createElement('div');
                     item.className = 'user-item';
 
                     item.innerHTML = `
                         <div style="display: flex; align-items: center; gap: 0.5rem; flex: 1;">
-                            <span style="font-size: 0.8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(sig.user_name)}</span>
+                            <span style="font-size: 0.8rem; overflow: hidden; text-overflow: ellipsis; overflow-wrap:anywhere;">${escapeHtml(sig.user_name)}</span>
                         </div>
                         <span class="status-badge ${sig.status === 'SIGNED' ? 'status-signed' : 'status-pending'}" style="font-size: 0.65rem; padding: 0.15rem 0.4rem;">
                             ${sig.status === 'SIGNED' ? 'FIRMADO' : 'PENDIENTE'}
@@ -355,7 +391,7 @@
                     `;
                     listDiv.appendChild(item);
                 });
-                lucide.createIcons();
+
             } catch (error) {
                 console.error(error);
                 setFeedback(error.message || 'No se pudieron cargar los firmantes.');

@@ -75,6 +75,7 @@
                 <button id="btn-open-latest" class="btn-primary" style="margin: 0; width: auto; padding: 0.55rem 1rem;">Abrir versión actual</button>
                 <button id="btn-refresh-inbox" class="btn-primary" style="margin: 0; width: auto; padding: 0.55rem 1rem; background: #64748b;">Recargar bandeja</button>
             </div>
+            <div id="signed-links"></div>
             <div class="inbox-list" id="inbox-list">
                 <!-- Documentos aquí -->
             </div>
@@ -238,6 +239,7 @@
         }
 
         async function logout() {
+            if (signing) return;
             await fetch('/api/logout', {
                 method: 'POST',
                 headers: { 'X-CSRF-Token': csrfToken }
@@ -304,24 +306,38 @@
         }
     }
 
-    async function signAll() {
-            if (!confirm(`Vas a firmar ${pendingSigs.length} documentos secuencialmente. Se abrirá AutoFirma para cada uno. ¿Continuar?`)) return;
-            
+        let signing = false;
+        async function signAll() {
+            if (signing || !pendingSigs.length) return;
+            const batch = [...pendingSigs];
+            if (!confirm(`¿Firmar los ${batch.length} documentos pendientes con el mismo certificado?\n\n` +
+                batch.map(d => d.filename).join('\n'))) return;
             const btnAll = document.getElementById('btn-sign-all');
+            signing = true;
             btnAll.disabled = true;
-            btnAll.innerText = 'Firmando...';
-
-            for (const sig of pendingSigs) {
-                try {
+            const sticky = typeof window.AutoScript?.setStickySignatory === 'function';
+            let completed = 0;
+            let failure = '';
+            try {
+                if (!sticky) throw new Error('Actualiza AutoFirma para firmar el lote con un certificado.');
+                // Reset any previous choice before asking for this batch's certificate.
+                AutoScript.setStickySignatory(true);
+                AutoScript.setStickySignatory(false);
+                AutoScript.setStickySignatory(true);
+                for (const sig of batch) {
+                    btnAll.textContent = `Firmando ${completed + 1} de ${batch.length}…`;
                     await signDoc(sig.sig_id, true);
-                } catch (e) {
-                    console.error("Error firmando:", sig.filename, e);
-                    if (!confirm(`Error al firmar ${sig.filename}. ¿Continuar con el resto?`)) break;
+                    completed++;
                 }
+            } catch (e) {
+                failure = e.message || 'Firma interrumpida.';
+            } finally {
+                if (sticky) AutoScript.setStickySignatory(false);
+                await loadInbox();
+                signing = false;
+                btnAll.disabled = false;
             }
-            
-            btnAll.disabled = false;
-            loadInbox();
+            setInboxFeedback(`Firmados ${completed} de ${batch.length}. ${failure}`, failure ? 'warning' : 'success');
         }
 
         function openModal(sigId) {
@@ -348,7 +364,43 @@
             document.getElementById('pdf-viewer').src = "";
         }
 
+        function stampImage(stamp) {
+            const canvas = document.createElement('canvas');
+            const w = canvas.width = 860, h = canvas.height = stamp.height * 10;
+            const pen = canvas.getContext('2d');
+            const ink = stamp.director ? '#006659' : '#125092';
+            pen.fillStyle = stamp.director ? '#e0f5ef' : '#e8f2fe';
+            pen.fillRect(0,0,w,h);
+            pen.fillStyle = ink;
+            pen.fillRect(0,0,350,h);
+            pen.strokeStyle = ink;
+            pen.lineWidth = 6;
+            pen.strokeRect(0,0,w,h);
+            pen.textAlign='center';
+            pen.textBaseline='middle';
+            pen.font='bold 53px Arial, sans-serif';
+            pen.fillText(stamp.signer || stamp.when,605,h/2+2,470);
+            pen.fillStyle='#fff';
+            pen.fillText(stamp.director?'DIRECCIÓN':'FIRMADO',175,h/2+2,315);
+            return canvas.toDataURL('image/png').split(',')[1];
+        }
+
         async function signDoc(sigId, isBulk = false) {
+            if (isBulk) return runSignature(sigId, true);
+            if (signing) return;
+            signing = true;
+            try {
+                await runSignature(sigId, false);
+            } catch (e) {
+                if (!inboxFeedback.textContent) setInboxFeedback(e.message || 'Firma interrumpida.');
+            } finally {
+                signing = false;
+                const button = document.getElementById(`btn-sign-${sigId}`);
+                if (button) { button.disabled = false; button.textContent = 'Firmar'; }
+            }
+        }
+
+        async function runSignature(sigId, isBulk) {
             const btn = document.getElementById(`btn-sign-${sigId}`);
             if (btn) {
                 btn.disabled = true;
@@ -369,10 +421,17 @@
                             data.pdf_base64,
                             "SHA256withRSA",
                             "PAdES",
-                            data.extra_params,
+                            data.stamp ? data.extra_params+'signatureRubricImage='+stampImage(data.stamp)+'\n' : data.extra_params,
                             async (signedB64) => {
                                 try {
-                                    await saveSigned(sigId, signedB64, data.base_revision);
+                                    const saved = await saveSigned(sigId, signedB64, data.base_revision);
+                                    const link = document.createElement('a');
+                                    link.textContent='Abrir PDF firmado · '+pendingSigMap[sigId].filename;
+                                    link.href=saved.signed_url+(data.stamp?'#page='+data.stamp.page:'');
+                                    link.target='_blank';
+                                    link.rel='noopener';
+                                    link.style.cssText='display:block;margin:12px 0;overflow-wrap:anywhere';
+                                    document.getElementById('signed-links').append(link);
                                     if (!isBulk) {
                                         setInboxFeedback('Documento firmado con éxito.', 'success');
                                         loadInbox();
@@ -440,7 +499,7 @@
                 }
                 throw new Error(message);
             }
-            return true;
+            return response.json();
         }
 
         document.getElementById('btn-open-latest').onclick = () => {

@@ -12,6 +12,12 @@ def get_db():
 
 def init_db():
     with get_db() as conn:
+        conn.execute("""CREATE TABLE IF NOT EXISTS actas_sent(
+            doc_id TEXT PRIMARY KEY, digest TEXT NOT NULL, batch TEXT NOT NULL, grupo TEXT NOT NULL)""")
+        conn.execute("CREATE INDEX IF NOT EXISTS actas_digest ON actas_sent(digest)")
+        conn.execute("""CREATE TABLE IF NOT EXISTS roster_changes (
+            id INTEGER PRIMARY KEY, email TEXT NOT NULL, profile TEXT NOT NULL
+        )""")
         conn.execute(
             '''
             CREATE TABLE IF NOT EXISTS documents (
@@ -60,6 +66,15 @@ def init_db():
                 ip_address TEXT,
                 user_agent TEXT,
                 details_json TEXT
+            )
+            '''
+        )
+        conn.execute(
+            '''
+            CREATE TABLE IF NOT EXISTS intermediate_store (
+                id TEXT PRIMARY KEY,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                payload TEXT NOT NULL
             )
             '''
         )

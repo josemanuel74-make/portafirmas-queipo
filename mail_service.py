@@ -36,11 +36,14 @@ def send_email(to_email, subject, body):
 
 
 def send_notification_email(email, name, doc_name):
+    public_base_url = os.environ.get('PUBLIC_BASE_URL', 'http://127.0.0.1:5002').rstrip('/')
+    inbox_url = f"{public_base_url}/inbox"
     subject = f"Nuevo documento para firmar: {doc_name}"
     body = (
         f"Hola {name},\n\n"
         f"Tienes un nuevo documento pendiente de firma en el Portafirmas: {doc_name}.\n\n"
-        "Por favor, accede al sistema para revisarlo y firmarlo con tu certificado digital.\n\n"
+        "Accede al sistema para revisarlo y firmarlo con tu certificado digital en esta dirección:\n"
+        f"{inbox_url}\n\n"
         "Este es un mensaje automático."
     )
     return send_email(email, subject, body)

@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token }}">
+    <title>Portafirmas Queipo | Actas en lote</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/css/actas.css?v=4"></head>
+<body>
+    <div class="container wide">
+        <nav class="nav-links">
+            <a href="/">Enviar Nuevo</a>
+            <a href="/actas" class="active">Actas en lote</a>
+            <a href="/dashboard">Seguimiento</a>
+            <a href="/profesorado">Profesorado</a>
+            <a href="/inbox">Bandeja de Firma</a>
+            <a href="#" id="admin-logout-link" style="margin-left: auto;">Cerrar Administración</a>
+        </nav>
+<h1>Actas de evaluación</h1>
+<p class="hint">Añade un PDF por acta. En FP puedes preparar y descargar una copia con casillas sin enviar avisos. Revisa el grupo y los firmantes antes de confirmar.</p>
+<fieldset id="work" disabled>
+<label id="drop" tabindex="0" role="button">Arrastra aquí los PDF de Fenicia o <u>selecciona archivos</u>
+<small>Hasta 16 MB por PDF y 240 MB por lote. Puedes añadir más archivos después.</small>
+<input id="files" type="file" accept=".pdf,application/pdf" multiple hidden></label>
+<div class="tools batchbar"><strong id="summary" aria-live="polite"></strong>
+<button id="next">Ir a la siguiente pendiente</button>
+<button id="send" class="solid" disabled>Confirmar envío</button></div>
+<p class="hint">El equipo incluye las sustituciones registradas en Profesorado. Dirección se añade siempre en último lugar. Puedes ajustar el resto de la lista sin modificar el directorio. Se enviará un solo aviso por docente para todo el lote.</p>
+<p id="local" class="alert" hidden>El enlace de los avisos apunta a este Mac. Desde otro equipo, el profesorado no podrá abrirlo.</p>
+<div id="items"></div>
+</fieldset>
+<p id="message" role="status">Cargando el directorio…</p>
+<dialog id="confirmBatch"><h2>Confirmar envío a firma</h2><p id="finalCount"></p><div id="recap"></div>
+<p>Se crearán las solicitudes de firma y se enviarán los avisos por correo.</p>
+<div class="tools"><button id="back">Volver a revisar</button><button class="solid" id="commit">Enviar ahora</button></div></dialog>
+<template id="row">
+<details class="record" open>
+<summary><b class="filename"></b><span class="state"></span></summary>
+<div class="tools"><a class="view" target="_blank" rel="noopener">Abrir PDF ↗</a>
+<select class="group" aria-label="Grupo"><option value="">Elige un grupo</option></select>
+<button class="remove">Quitar acta</button></div>
+<p class="source hint"></p>
+<section hidden>
+<div class="comparison"></div>
+<div class="fpview" hidden>
+<button type="button" class="fpbuild">Preparar copia de FP</button>
+<a class="fpopen" target="_blank" rel="noopener" hidden>Abrir copia ↗</a>
+<a class="fpdownload" hidden>Descargar PDF</a>
+<span class="fpstatus" role="status"></span>
+</div>
+<div class="tools"><b class="number"></b><button class="reset">Restablecer equipo</button></div>
+<div class="members"></div>
+<div class="tools"><input type="search" placeholder="Añadir docente por nombre o correo" aria-label="Añadir docente"></div>
+<div class="suggestions tools"></div>
+<label class="review"><input type="checkbox"> He revisado el grupo y los firmantes de esta acta</label>
+</section>
+</details>
+</template>
+<script defer src="/static/js/actas.js?v=5"></script>
+    <script>
+        const csrfToken = document.querySelector('meta[name="csrf-token"]').content;
+        document.getElementById('admin-logout-link').onclick = async (event) => {
+            event.preventDefault();
+            await fetch('/api/admin/logout', {
+                method: 'POST',
+                headers: { 'X-CSRF-Token': csrfToken }
+            });
+            window.location.href = '/admin/login';
+        };
+    </script>
+</body>
+</html>

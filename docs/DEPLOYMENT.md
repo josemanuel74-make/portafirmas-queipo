@@ -111,3 +111,17 @@ Reinicia después el proceso de Gunicorn o el servicio que uses.
 - Si cambias credenciales SMTP o admin, actualiza `.env`.
 - Si publicas el servicio fuera de red interna, conviene endurecer cookies, proxy y autenticación.
 
+
+## Configuración privada de las actas
+
+Instala Poppler para disponer de `pdftotext` y `pdftoppm`. Copia los archivos privados
+por un canal seguro junto a `app.py` y reinicia el servicio. No los añadas a Git.
+
+- Define `PORTAFIRMA_DIRECTORY` en `.env` con el nombre del JSON de profesorado.
+- Para horarios y módulos se utilizan `directorio-fenicia.json` y `directorio-modulos-fp-2026-2027.json`.
+- En `directorio-firmas-local.json`, indica en `direccion` el nombre exacto de Dirección en el directorio.
+  Sin esta identificación no se pueden preparar envíos de actas.
+  Las excepciones opcionales de ESO 2026/27 son `tutorias` (grupo asociado a una lista
+  de correo y nombre impreso), `religion` (correo, nombre, casilla, sello y nota)
+  y `educacion_fisica` (correo y nombre para la firma sin sello visible).
+  Conserva la configuración del centro al migrar y comprueba las casillas antes del envío.

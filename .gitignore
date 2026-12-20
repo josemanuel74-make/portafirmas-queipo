@@ -8,3 +8,5 @@ signed_docs/
 usuarios.xls
 *.xlsx
 *.pdf
+
+directorio-*.json

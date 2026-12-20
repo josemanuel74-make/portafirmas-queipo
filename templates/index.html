@@ -9,10 +9,12 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
 </head>
 <body>
-    <div class="container">
+    <div class="container wide">
         <nav class="nav-links">
             <a href="/" class="active">Enviar Nuevo</a>
+            <a href="/actas">Actas en lote</a>
             <a href="/dashboard">Seguimiento</a>
+            <a href="/profesorado">Profesorado</a>
             <a href="/inbox">Bandeja de Firma</a>
             <a href="#" id="admin-logout-link" style="margin-left: auto;">Cerrar Administración</a>
         </nav>
@@ -32,7 +34,19 @@
 
         <div class="user-selector">
             <label style="display: block; font-weight: 600; margin-bottom: 0.5rem;">Destinatarios</label>
+            <div class="tools">
+              <select id="team" aria-label="Equipo educativo"><option value="">Equipo educativo</option></select>
+              <select id="dept" aria-label="Departamento"><option value="">Departamento</option></select>
+              <button id="tutors">Tutores</button><button id="all">Claustro</button>
+              <button id="clear">Limpiar</button>
+            </div>
+            <p class="hint">Revisa la selección antes del envío. Los departamentos iniciales se basan en el puesto y las tutorías en los horarios. <a href="/profesorado">Editar fichas</a></p>
+            <input type="text" id="group-search" placeholder="Añade grupos como E_1A, B_1A...">
+            <div id="selected-groups" style="margin-top: 1rem; display: flex; flex-wrap: wrap; gap: 0.5rem;">
+                <!-- Aquí aparecerán los grupos seleccionados -->
+            </div>
             <input type="text" id="user-search" placeholder="Busca por nombre o correo...">
+            <p id="recipient-summary" style="margin-top: 0.75rem; color: var(--text-muted); font-size: 0.9rem;"></p>
             <div id="selected-users" style="margin-top: 1rem; display: flex; flex-wrap: wrap; gap: 0.5rem;">
                 <!-- Aquí aparecerán los usuarios seleccionados -->
             </div>
@@ -41,7 +55,7 @@
         <button class="btn-primary" id="btn-send">Enviar a Portafirmas</button>
     </div>
 
-    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/main.js') }}?v=3"></script>
     <script>
         const csrfToken = document.querySelector('meta[name="csrf-token"]').content;
         document.getElementById('admin-logout-link').onclick = async (event) => {

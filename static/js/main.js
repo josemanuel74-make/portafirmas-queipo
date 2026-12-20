@@ -1,14 +1,21 @@
 document.addEventListener('DOMContentLoaded', async () => {
     const csrfToken = document.querySelector('meta[name="csrf-token"]').content;
     let allUsers = [];
+    const usersByEmail = new Map();
+    const groupsIndex = new Map();
     const selectedUsers = new Set();
+    const selectedGroups = new Set();
+    const excluded = new Set();
     let selectedFile = null;
     let usersLoaded = false;
     
     const dropZone = document.getElementById('drop-zone');
     const fileInput = document.getElementById('file-input');
+    const groupSearch = document.getElementById('group-search');
     const userSearch = document.getElementById('user-search');
     const selectedContainer = document.getElementById('selected-users');
+    const selectedGroupsContainer = document.getElementById('selected-groups');
+    const recipientSummary = document.getElementById('recipient-summary');
     const btnSend = document.getElementById('btn-send');
     const feedback = document.getElementById('upload-feedback');
 
@@ -35,7 +42,37 @@ document.addEventListener('DOMContentLoaded', async () => {
             throw new Error(data.error || 'No se pudo cargar el directorio de usuarios');
         }
         allUsers = data;
+        allUsers.forEach((user) => {
+            usersByEmail.set(user.email, user);
+            (user.groups || []).forEach((group) => {
+                const entry = groupsIndex.get(group) || [];
+                entry.push(user.email);
+                groupsIndex.set(group, entry);
+            });
+        });
+        const byId = id => document.getElementById(id);
+        const teams = [...groupsIndex.keys()].sort();
+        for (const team of teams) byId('team').add(new Option(team+' ('+groupsIndex.get(team).length+')',team));
+        const departments = [...new Set(data.flatMap(u=>u.departments))].sort();
+        for (const dep of departments) {
+            const key='Departamento · '+dep;
+            const members=data.filter(u=>u.departments.includes(dep)).map(u=>u.email);
+            groupsIndex.set(key,members);
+            byId('dept').add(new Option(dep+' ('+members.length+')',key));
+        }
+        for(const [id,key,members] of [['all','Claustro',data],['tutors','Tutores',data.filter(u=>u.tutors.length)]]) {
+            groupsIndex.set(key,members.map(u=>u.email));
+            byId(id).textContent=key+' ('+members.length+')';
+            byId(id).disabled=!members.length;
+            byId(id).onclick=()=>addGroup(key);
+        }
+        for(const id of ['team','dept']) byId(id).onchange=e=>{
+            if(e.target.value) addGroup(e.target.value);
+            e.target.value='';
+        };
+        byId('clear').onclick=()=>{selectedGroups.clear();selectedUsers.clear();excluded.clear();renderSelections()};
         usersLoaded = true;
+        renderRecipientSummary();
     } catch (e) {
         console.error('Error cargando usuarios:', e);
         setFeedback(e.message || 'No se pudo cargar el directorio de usuarios');
@@ -78,15 +115,42 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
         selectedFile = file;
         const p = dropZone.querySelector('p:nth-of-type(1)');
-        p.innerHTML = `<strong>Archivo seleccionado:</strong> ${file.name}`;
+        p.textContent = `Archivo seleccionado: ${file.name}`;
         dropZone.style.borderColor = '#22c55e';
         setFeedback('Archivo preparado para enviar.', 'success');
     }
 
     // Gestión de búsqueda
+    const groupResultsContainer = document.createElement('div');
+    groupResultsContainer.className = 'search-results';
+    groupSearch.parentNode.insertBefore(groupResultsContainer, userSearch);
+
     const resultsContainer = document.createElement('div');
     resultsContainer.className = 'search-results';
     userSearch.parentNode.appendChild(resultsContainer);
+
+    groupSearch.addEventListener('input', (e) => {
+        clearFeedback();
+        const query = e.target.value.toLowerCase();
+        groupResultsContainer.innerHTML = '';
+        if (query.length < 2) return;
+        if (!usersLoaded) {
+            setFeedback('El directorio de usuarios no está disponible todavía.');
+            return;
+        }
+
+        [...groupsIndex.keys()]
+            .filter((group) => group.toLowerCase().includes(query))
+            .sort()
+            .slice(0, 8)
+            .forEach((group) => {
+                const div = document.createElement('div');
+                div.className = 'search-item';
+                div.textContent = `${group} (${(groupsIndex.get(group) || []).length} profesores)`;
+                div.onclick = () => addGroup(group);
+                groupResultsContainer.appendChild(div);
+            });
+    });
 
     userSearch.addEventListener('input', (e) => {
         clearFeedback();
@@ -123,14 +187,22 @@ document.addEventListener('DOMContentLoaded', async () => {
             return;
         }
         if (selectedUsers.size === 0) {
-            setFeedback('Por favor, selecciona al menos un firmante.');
+            const recipients = getRecipients();
+            if (recipients.length === 0) {
+                setFeedback('Por favor, selecciona al menos un firmante o un grupo.');
+                return;
+            }
+        }
+
+        const recipients = getRecipients();
+        if (recipients.length === 0) {
+            setFeedback('Por favor, selecciona al menos un firmante o un grupo.');
             return;
         }
 
+        if (!confirm('¿Enviar '+selectedFile.name+' a '+recipients.length+' firmantes?')) return;
         const formData = new FormData();
         formData.append('file', selectedFile);
-        
-        const recipients = allUsers.filter(u => selectedUsers.has(u.email));
         formData.append('users', JSON.stringify(recipients));
 
         btnSend.disabled = true;
@@ -170,17 +242,79 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     function addUser(user) {
         if (selectedUsers.has(user.email)) return;
+        excluded.delete(user.email);
         selectedUsers.add(user.email);
-        
-        const badge = document.createElement('div');
-        badge.className = 'user-badge';
-        badge.innerHTML = `
-            ${user.nombre}
-            <span onclick="this.parentElement.remove(); selectedUsers.delete('${user.email}')" style="cursor:pointer; margin-left:8px">×</span>
-        `;
-        selectedContainer.appendChild(badge);
         userSearch.value = '';
         resultsContainer.innerHTML = '';
+        renderSelections();
+    }
+
+    function addGroup(group) {
+        if (selectedGroups.has(group)) return;
+        selectedGroups.add(group);
+        groupSearch.value = '';
+        groupResultsContainer.innerHTML = '';
+        renderSelections();
+    }
+
+    function removeUser(email) {
+        selectedUsers.delete(email);
+        if ([...selectedGroups].some(key=>groupsIndex.get(key).includes(email))) excluded.add(email);
+        renderSelections();
+    }
+
+    function removeGroup(group) {
+        selectedGroups.delete(group);
+        for (const mail of excluded) {
+            if (![...selectedGroups].some(key=>groupsIndex.get(key).includes(mail))) excluded.delete(mail);
+        }
+        renderSelections();
+    }
+
+    function getRecipients() {
+        const emails = new Set(selectedUsers);
+        selectedGroups.forEach((group) => {
+            (groupsIndex.get(group) || []).forEach((email) => emails.add(email));
+        });
+        return [...emails].filter(email=>!excluded.has(email))
+            .map((email) => usersByEmail.get(email))
+            .filter(Boolean)
+            .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+    }
+
+    function renderRecipientSummary() {
+        const recipients = getRecipients();
+        recipientSummary.textContent = recipients.length === 0
+            ? 'No hay firmantes seleccionados todavía.'
+            : `${recipients.length} firmantes en total.${excluded.size ? " Excluidos manualmente: "+excluded.size : ""}`;
+    }
+
+    function renderSelections() {
+        selectedGroupsContainer.innerHTML = '';
+        [...selectedGroups].sort().forEach((group) => {
+            const badge = document.createElement('div');
+            badge.className = 'group-badge';
+            badge.textContent=group;
+            const x=document.createElement('button');
+            x.textContent='×'; x.ariaLabel='Quitar '+group;
+            x.onclick=()=>removeGroup(group);
+            badge.append(x);
+            selectedGroupsContainer.appendChild(badge);
+        });
+
+        selectedContainer.innerHTML = '';
+        getRecipients().forEach((user) => {
+            const badge=document.createElement('div');
+            badge.className='user-badge';
+            badge.textContent=user.nombre;
+            badge.title=user.email;
+            const x=document.createElement('button');
+            x.textContent='×';x.ariaLabel='Quitar '+user.nombre;
+            x.onclick=()=>removeUser(user.email);
+            badge.append(x);
+            selectedContainer.appendChild(badge);
+        });
+        renderRecipientSummary();
     }
 
     // Estilos dinámicos para el buscador y badges
@@ -196,6 +330,16 @@ document.addEventListener('DOMContentLoaded', async () => {
             background: #dbeafe; color: #1e40af; padding: 0.25rem 0.75rem;
             border-radius: 9999px; font-size: 0.875rem; font-weight: 500;
             display: flex; align-items: center; border: 1px solid #bfdbfe;
+            margin-bottom: 5px;
+        }
+        .user-badge-group {
+            background: #eff6ff;
+            color: #1d4ed8;
+        }
+        .group-badge {
+            background: #ecfccb; color: #3f6212; padding: 0.25rem 0.75rem;
+            border-radius: 9999px; font-size: 0.875rem; font-weight: 600;
+            display: flex; align-items: center; border: 1px solid #bef264;
             margin-bottom: 5px;
         }
     `;

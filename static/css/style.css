@@ -283,3 +283,41 @@ iframe {
     background: #eff6ff;
     transform: scale(1.1);
 }
+
+.nav-links {flex-wrap:wrap;gap:1.1rem}
+.wide {max-width:1060px;align-self:flex-start;margin:2rem auto}
+.tools,.person {display:flex;align-items:center;gap:.65rem;flex-wrap:wrap}
+.tools h1,.person>div:first-child {margin-right:auto}
+.tools input,.tools select {flex:1;min-width:145px}
+.tools select,.tools input,.tools button,#profile input,#profile select,.person button,.quick {
+ font:inherit;font-size:.88rem;color:#334155;background:white;border:1px solid #cbd5e1;
+ padding:.72rem .85rem;border-radius:10px;box-sizing:border-box;max-width:100%;
+}
+.tools button,.person button,.quick {cursor:pointer;font-weight:600;color:#1d4ed8}
+.tools button:hover,.person button:hover,.quick:hover {background:#eff6ff}
+.tools .solid,.tools .solid:hover {color:white;background:#1d4ed8}
+.person {padding:1rem 0;border-bottom:1px solid #e2e8f0;overflow-wrap:anywhere}
+.person>div:first-child {flex:1 1 270px}
+.hint,.person small,#notice {color:#52647a;font-size:.86rem;line-height:1.55}
+.person small {display:block}
+.metrics {display:grid;grid-template-columns:repeat(auto-fit,minmax(128px,1fr));gap:.75rem;margin:1.25rem 0}
+.metrics div {border:1px solid #dae5fa;background:#f2f7ff;padding:1rem;border-radius:15px;color:#425675;font-size:.84rem}
+.metrics b {display:block;font-size:1.55rem;color:#1646ad;margin-bottom:.3rem}
+#editor {border:none;border-radius:20px;width:min(460px,85vw);padding:1.5rem;color:#1e293b}
+#editor::backdrop {background:#10234480}
+#profile label {font-size:.87rem;font-weight:600}
+#profile input,#profile select {width:100%;margin:.35rem 0 .85rem}
+#profile input:read-only {background:#f1f5f9}
+#failure {color:#b91c1c}
+#profile .tools {justify-content:flex-end}
+#pendingList {max-height:300px;overflow:auto}
+#pendingList p {border-bottom:1px solid #e2e8f0;padding:.6rem;overflow-wrap:anywhere}
+@media(max-width:700px){.container{padding:1rem;box-sizing:border-box}.wide{margin:0}.nav-links a.active::after{bottom:-.4rem}.tools select{width:100%}.panel-grid>*{min-width:0}}
+.user-badge button,.group-badge button {border:none;background:transparent;color:inherit;cursor:pointer;font-size:1.1rem;margin-left:.4rem}
+#scheduleBox {border:1px solid #cbdcf9;border-radius:14px;padding:1rem;margin:1rem 0;background:white}
+#scheduleBox summary {cursor:pointer;color:#174490;font-weight:600;line-height:1.55}
+#scheduleBox details {padding:.75rem 0;border-top:1px solid #dfe7ef}
+#scheduleBox table {width:100%;table-layout:fixed;border-collapse:collapse;font-size:.82rem}
+#scheduleBox td,#scheduleBox th {border-bottom:1px solid #e6ecf5;text-align:left;padding:.55rem;overflow-wrap:anywhere}
+#scheduleBox .different {background:#fff4d8}
+#scheduleBox .tools {margin:.8rem 0}

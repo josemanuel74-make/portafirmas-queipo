@@ -1,0 +1,35 @@
+#work{border:0;margin:0;padding:0;min-width:0}
+#drop{display:block;text-align:center;padding:1.6rem .5rem;background:#eff6ff;border:2px dashed #9ab9ef;border-radius:16px;cursor:pointer;color:#1949a4;font-weight:600}
+#drop.hover{background:#dbeafe;border-color:#1d4ed8}
+#drop small{display:block;margin-top:.5rem;color:#52647a;font-weight:400}
+.batchbar{position:sticky;top:0;background:#fff;z-index:2;padding:1rem 0;border-bottom:1px solid #dfe7ef}
+.batchbar strong,.record b,.view{margin-right:auto}
+.record{margin:.8rem 0;border:1px solid #d5dfed;background:white;border-radius:15px;padding:1rem;scroll-margin-top:135px}
+.record summary{display:flex;align-items:center;gap:.7rem;cursor:pointer;flex-wrap:wrap;overflow-wrap:anywhere}
+.record summary:before{content:'▸';color:#2563eb}
+.record[open] summary:before{content:'▾'}
+.record .tools{margin-top:.8rem}
+.state,.alert{background:#fff5da;color:#874800;padding:.4rem .8rem;border-radius:9px;font-size:.86rem}
+.ready .state,.ready .review{background:#e3f7ef;color:#116044}
+.ready{border-color:#9dd7c1}
+.record .remove{color:#a12727}
+.members{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:.45rem;margin-top:.8rem}
+.members label,.review{padding:.68rem;background:#f2f6fb;border-radius:8px;font-size:.88rem;cursor:pointer;overflow-wrap:anywhere}
+.members small{display:block;margin-left:1.6rem;color:#506277}
+.members label:has(input:not(:checked)){background:#fafafa;text-decoration:line-through;color:#667085}
+.review{display:block;margin-top:.9rem;font-weight:600}
+input[type=checkbox]{accent-color:#1d4ed8;vertical-align:middle;width:16px;height:16px}
+#work button:disabled,#work:disabled{opacity:.55;cursor:default}
+#confirmBatch{width:min(560px,85vw);border:0;border-radius:18px;padding:1.6rem;color:#1e293b}
+#confirmBatch::backdrop{background:#10234480}
+#recap{max-height:42vh;overflow:auto;overflow-wrap:anywhere}
+#message{white-space:pre-wrap;overflow-wrap:anywhere}
+#message a,.view{color:#1d4ed8;font-weight:600}
+.comparison{background:#eff6ff;border-left:3px solid #3475cd;border-radius:8px;padding:.9rem;font-size:.88rem;line-height:1.55;overflow-wrap:anywhere}
+.comparison p{margin:.4rem 0}
+.comparison button{margin-top:.45rem;white-space:normal}
+
+.fpview:not([hidden]){display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0}
+.fpview a{font-weight:600;color:#164e78}
+.fpstatus{font-size:.9rem;color:#315b54}
+.members label small+small{white-space:normal;line-height:1.45;color:#294c6b}
