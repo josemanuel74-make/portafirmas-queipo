@@ -74,3 +74,36 @@ class EndpointTest(TestCase):
             self.assertEqual(submit().status_code,200)
             self.assertEqual(submit().status_code,409)
         self.mail.assert_not_called()
+
+    def test_compression_only_first_acta_signature(self):
+        import app
+        with self.client.session_transaction() as session:
+            session['user_email'] = test_access.TEACHER
+        folder = Path(self.app.config['UPLOAD_FOLDER'])
+        folder.mkdir(exist_ok=True)
+        (folder / 'doc_a.pdf').write_bytes(b'%PDF')
+        with self.app.app_context(), app.get_db() as db:
+            db.execute("INSERT INTO documents (id,filename,total_signatures) VALUES ('doc','a.pdf',2)")
+            db.execute("INSERT INTO signatures (id,document_id,user_name,user_email) VALUES ('sig','doc','Docente',?)",
+                       (test_access.TEACHER,))
+        self.enterContext(patch.object(app, 'configured_account'))
+        self.enterContext(patch.object(app, 'pdf_text', return_value=''))
+        self.enterContext(patch.object(app.fenicia_slots, 'positions', return_value=[]))
+        self.enterContext(patch.object(app.fenicia_slots, 'exceptions_for', return_value=('A', {})))
+        slot = dict(x=10, y=12, h=8, page=2, director=False)
+        self.enterContext(patch.object(app.fenicia_slots, 'slot_for', return_value=slot))
+
+        def parameters():
+            result = self.client.get('/api/prepare_signature/sig')
+            self.assertEqual(result.status_code, 200)
+            return result.json['extra_params']
+
+        self.assertNotIn('compressPdf', parameters())
+        with self.app.app_context(), app.get_db() as db:
+            db.execute("INSERT INTO actas_sent VALUES ('doc','test','lote','A')")
+        standard = app.fenicia_slots.params(slot)
+        self.assertEqual(parameters(), standard + 'compressPdf=false\n')
+        with self.app.app_context(), app.get_db() as db:
+            db.execute("UPDATE documents SET current_revision=1 WHERE id='doc'")
+        self.assertEqual(parameters(), standard)
+        self.mail.assert_not_called()

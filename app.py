@@ -485,6 +485,9 @@ def prepare_signature(sig_id):
             if not slot:
                 return error_response('No se ha identificado una casilla segura para tu nombre. Revisa el acta con Dirección.', 409)
             extra_params = fenicia_slots.params(slot)
+        # Evitar índices XRef incompatibles con la validación de firmas sucesivas.
+        if not doc['current_revision']:
+            extra_params += 'compressPdf=false\n'
     else:
         fecha_corta = datetime.now().strftime('%d/%m/%Y %H:%M')
         inbox_url = f"{app.config['PUBLIC_BASE_URL']}/inbox"
