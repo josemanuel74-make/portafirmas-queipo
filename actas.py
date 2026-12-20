@@ -1,4 +1,4 @@
-"""Revisión de actas sin persistencia hasta la confirmación del administrador."""
+"""Revisión de actas y borrador privado sin solicitudes de firma."""
 import hashlib
 import fp_actas
 from fenicia_slots import DIRECTOR_NAME
@@ -66,6 +66,39 @@ def catalog():
     return users, groups, version
 
 
+DRAFT = Path(__file__).with_name('borrador-actas')
+
+
+def draft_index():
+    path = DRAFT / 'index.json'
+    return json.loads(path.read_text(encoding='utf8')) if path.is_file() else None
+
+
+def draft_pdf(item):
+    digest = item['sha']
+    if not re.fullmatch('[a-f0-9]{64}', digest):
+        raise ValueError('Referencia de borrador incorrecta.')
+    data = (DRAFT / (digest + '.pdf')).read_bytes()
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise ValueError('Ha cambiado el PDF del borrador. Revisa las casillas.')
+    return data
+
+
+@actas.get('/api/actas/borrador/<int:index>')
+def draft_file(index):
+    error = require_admin_api()
+    if error:
+        return error
+    draft = draft_index()
+    if not draft or index >= len(draft['files']):
+        return error_response('Acta no disponible.', 404)
+    try:
+        data = draft_pdf(draft['files'][index])
+    except (OSError, ValueError):
+        return error_response('Revisa el PDF del borrador.', 409)
+    return Response(data, mimetype='application/pdf', headers={'Cache-Control': 'private, no-store'})
+
+
 def read_pdf(file):
     if not file or not file.filename.lower().endswith('.pdf'):
         raise ValueError('Selecciona un archivo PDF.')
@@ -75,6 +108,17 @@ def read_pdf(file):
     if not data.startswith(b'%PDF-') or b'%%EOF' not in data[-2048:]:
         raise ValueError('El archivo no parece un PDF completo.')
     data = fp_actas.original(data)
+    digest = hashlib.sha256(data).hexdigest()
+    # Solo copias revisadas del mismo original. FP reconstruye su cuadrícula aparte.
+    draft = draft_index()
+    if draft:
+        for item in draft['files']:
+            if digest in (item['source'], item['sha']):
+                if draft['version'] != catalog()[2]:
+                    raise ValueError('El profesorado ha cambiado. Revisa el borrador.')
+                if digest == item['source'] and digest != item['sha']:
+                    data = fp_actas.original(draft_pdf(item))
+                break
     return data, hashlib.sha256(data).hexdigest()
 
 
@@ -127,7 +171,7 @@ def compare_roster(data, users, full_directory, text=None):
 @admin_required
 def page():
     trial = private_trial()
-    return render_template('actas.html', trial_owner=trial['owner'] if trial else None)
+    return render_template('actas.html', draft=draft_index(), enabled=current_app.config['SEND_ENABLED'], trial_owner=trial['owner'] if trial else None)
 
 
 @actas.route('/api/actas', methods=['GET', 'POST'])
@@ -275,7 +319,7 @@ def send():
 def private_trial():
     """Only the configured director can request this exact, prechecked PDF set."""
     path = Path(__file__).with_name('directorio-prueba.json')
-    if current_app.config['SEND_ENABLED'] or not path.is_file():
+    if current_app.config['SEND_ENABLED'] or draft_index() or not path.is_file():
         return None
     trial = json.loads(path.read_text(encoding='utf8'))
     if (session.get('admin_username') == trial['owner'] == director_email(load_users())

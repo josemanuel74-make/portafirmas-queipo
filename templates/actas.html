@@ -65,13 +65,23 @@
 {% else %}
 
 <p class="hint">Añade un PDF por acta. En FP puedes preparar y descargar una copia con casillas sin enviar avisos. Revisa el grupo y los firmantes antes de confirmar.</p>
+{% if not enabled %}<p role="status"><strong>Envíos pausados.</strong> Puedes revisar los PDF y sus firmantes.</p>{% endif %}
 <fieldset id="work" disabled>
+{% if draft %}
+<section class="record">
+<h2>Primera evaluación · 2026-2027</h2>
+<p>{{ draft.files|length }} actas ordinarias, incluidas las de FP. Las pendientes quedan fuera.</p>
+<button type="button" class="solid" id="draft">Abrir borrador para revisar</button>
+<p id="progress" role="status"></p>
+<script type="application/json" id="draft-data">{{ draft|tojson }}</script>
+</section>
+{% endif %}
 <label id="drop" tabindex="0" role="button">Arrastra aquí los PDF de Fenicia o <u>selecciona archivos</u>
 <small>Hasta 16 MB por PDF y 240 MB por lote. Puedes añadir más archivos después.</small>
 <input id="files" type="file" accept=".pdf,application/pdf" multiple hidden></label>
 <div class="tools batchbar"><strong id="summary" aria-live="polite"></strong>
 <button id="next">Ir a la siguiente pendiente</button>
-<button id="send" class="solid" disabled>Confirmar envío</button></div>
+<button id="send" data-enabled="{{ 1 if enabled else 0 }}" class="solid" disabled>Confirmar envío</button></div>
 <p class="hint">El equipo incluye las sustituciones registradas en Profesorado. Dirección se añade siempre en último lugar. Puedes ajustar el resto de la lista sin modificar el directorio. Se enviará un solo aviso por docente para todo el lote.</p>
 <p id="local" class="alert" hidden>El enlace de los avisos apunta a este Mac. Desde otro equipo, el profesorado no podrá abrirlo.</p>
 <div id="items"></div>
@@ -103,7 +113,7 @@
 </section>
 </details>
 </template>
-<script defer src="/static/js/actas.js?v=5"></script>
+<script defer src="/static/js/actas.js?v=6"></script>
 {% endif %}
     <script>
         const csrfToken = document.querySelector('meta[name="csrf-token"]').content;

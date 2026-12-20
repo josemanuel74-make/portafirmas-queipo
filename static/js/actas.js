@@ -3,6 +3,8 @@
  const el=id=>document.getElementById(id);
  const node=(tag,text)=>{const n=document.createElement(tag); n.textContent=text; return n};
  const records=[], queue=[];
+ const enabled=el('send').dataset.enabled==='1';
+ const prepared=new WeakMap();
  let directory, busy=false, loading=false;
  const normalize=s=>s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
  const totalBytes=()=>records.reduce((n,r)=>n+r.file.size,0);
@@ -19,7 +21,8 @@
  function update(){
     const reviewed=records.filter(ready).length;
     el('summary').textContent=reviewed+' de '+records.length+' actas revisadas';
-    el('send').disabled=busy||!reviewed||reviewed!==records.length;
+    if(el('draft'))el('draft').disabled=busy||loading||records.length>0;
+    el('send').disabled=!enabled||loading||busy||!reviewed||reviewed!==records.length;
     el('next').disabled=reviewed===records.length;
  }
  function next(){
@@ -210,7 +213,14 @@
                 q('.source').classList.add('alert');
                 q('.source').textContent+=' · Acta de pendientes. Comprueba los firmantes impresos antes de incluir a todo el equipo.';
             }
-            if(d.comparison.fp){
+            const expected=prepared.get(file);
+            if(expected){
+                if(!candidates.includes(expected)|| (d.comparison.group && d.comparison.group!==expected))
+                    throw Error('El grupo no coincide con el borrador.');
+                group.value=expected;
+                group.disabled=true;
+                q('.source').textContent='Borrador · '+expected;
+            }else if(d.comparison.fp){
                 group.value=d.comparison.group;group.disabled=true;
                 q('.source').textContent='FP · Grupo del PDF · '+group.value+' · Curso 2026-2027';
             }else if(candidates.length===1)group.value=candidates[0];
@@ -229,8 +239,32 @@
     if(loading)return;
     loading=true;
     while(queue.length){const r=queue.shift();if(records.includes(r))await r.analyze()}
-    loading=false;
+    loading=false;update();
  }
+ if(el('draft'))el('draft').onclick=async()=>{
+    if(records.length||busy||loading)return;
+    const draft=JSON.parse(el('draft-data').textContent);
+    const status=el('progress');
+    busy=true;el('work').disabled=true;
+    try{
+       if(directory.version!==draft.version)throw Error('El profesorado ha cambiado. Revisa el borrador.');
+       const files=[];
+       for(const [i,item] of draft.files.entries()){
+          status.textContent='Abriendo acta '+(i+1)+' de '+draft.files.length;
+          const res=await fetch('/api/actas/borrador/'+i,{cache:'no-store'});
+          if(!res.ok||res.headers.get('content-type')!=='application/pdf')throw Error('No se pudo abrir '+item.name);
+          const file=new File([await res.blob()],item.name,{type:'application/pdf'});
+          prepared.set(file,item.group);
+          files.push(file);
+       }
+       busy=false;
+       status.textContent='Comprobando grupos y firmantes…';
+       await add(files);
+       const ok=records.filter(r=>r.digest&&r.group.value&&r.selected.size).length;
+       status.textContent=ok+' de '+files.length+' actas cargadas con firmantes. Revisa cada una antes de confirmar.';
+    }catch(e){status.textContent=e.message}
+    finally{busy=false;el('work').disabled=false;update()}
+ };
  const drop=el('drop');
  el('files').onchange=e=>{add(e.target.files);e.target.value=''};
  drop.onkeydown=e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();el('files').click()}};
@@ -248,7 +282,7 @@
  el('back').onclick=()=>el('confirmBatch').close();
  const msg=el('message');
  el('commit').onclick=async()=>{
-    if(busy||!records.length||!records.every(ready))return;
+    if(!enabled||busy||!records.length||!records.every(ready))return;
     el('confirmBatch').close();busy=true;el('work').disabled=true;
     const form=new FormData();
     form.set('version',directory.version);

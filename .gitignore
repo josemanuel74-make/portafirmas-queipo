@@ -17,3 +17,6 @@ identity.json
 *.xls
 
 pending-holder.tag
+
+# Borrador privado de actas
+borrador-actas/
