@@ -244,7 +244,7 @@ def notify(item):
 
 
 def store_acta(db, batch, paths, notifications, people, director, group, emails,
-               original_name, data, digest, actor):
+               original_name, data, digest, actor, *, external=False):
     doc = str(uuid.uuid4())
     filename = group.replace(' ', '_')+'_'+sanitize_filename(original_name)[:80]
     if not filename.lower().endswith('.pdf'):
@@ -258,13 +258,15 @@ def store_acta(db, batch, paths, notifications, people, director, group, emails,
                (doc,filename,len(emails)))
     db.execute('INSERT INTO actas_sent VALUES (?,?,?,?)',(doc,digest,batch,group))
     for email in emails:
-        db.execute('INSERT INTO signatures (id,document_id,user_name,user_email) VALUES (?,?,?,?)',
-                   (str(uuid.uuid4()),doc,people[email],email))
-        notifications[email].append(group)
+        status = 'FENICIA' if external and email == director else 'PENDING'
+        db.execute('INSERT INTO signatures (id,document_id,user_name,user_email,status) VALUES (?,?,?,?,?)',
+                   (str(uuid.uuid4()), doc, people[email], email, status))
+        if status == 'PENDING':
+            notifications[email].append(group)
     db.execute("""INSERT INTO audit_logs(actor_type,actor_id,action,target_type,target_id,details_json)
                   VALUES ('admin',?,'document_upload','document',?,?)""",
                (actor,doc,json.dumps(dict(lote=batch,grupo=group,
-                  filename=filename,recipient_count=len(emails)))))
+                  filename=filename,recipient_count=len(emails) - int(external)))))
 
 
 @actas.post('/api/actas/enviar')
@@ -455,7 +457,10 @@ def finished_zip(kind):
     error = require_admin_api()
     if error:
         return error
-    rows = completed_minutes().get(kind)
+    if kind == 'fenicia':
+        rows = external_stage()[1]
+    else:
+        rows = completed_minutes().get(kind)
     if not rows:
         return error_response('No hay actas terminadas disponibles.', 404)
     folder = Path(current_app.config['SIGNED_FOLDER']).resolve()
@@ -481,7 +486,119 @@ def finished_zip(kind):
                 archive.writestr(name, data)
         stream.seek(0)
         return send_file(stream, mimetype='application/zip', as_attachment=True,
-                         download_name=f'Actas-{kind}-terminadas.zip')
+                         download_name=('Actas-para-firmar-en-Fenicia.zip' if kind == 'fenicia'
+                                        else f'Actas-{kind}-terminadas.zip'))
     except (ValueError, OSError, subprocess.TimeoutExpired):
         stream.close()
         return error_response('No se pudo preparar el ZIP completo. Revisa los PDF firmados.', 409)
+
+
+def external_stage():
+    """Only release a whole scheduled batch once all local signers have finished."""
+    owner = director_email(load_users())
+    with get_db() as db:
+        batches = db.execute("""SELECT target_id,actor_id,details_json FROM audit_logs
+            WHERE action='direccion_fenicia' AND target_type='lote' ORDER BY id DESC""").fetchall()
+        total = ready = done = 0
+        available = []
+        for batch in batches:
+            expected = json.loads(batch['details_json'])['total']
+            total += expected
+            rows = db.execute("""
+                SELECT d.id,d.filename,d.current_signed_filename,d.current_revision,a.grupo,
+                       s.id AS sig_id,s.status
+                FROM actas_sent a JOIN documents d ON d.id=a.doc_id
+                JOIN signatures s ON s.document_id=d.id AND s.user_email=?
+                WHERE a.batch=? AND s.status IN ('FENICIA','SIGNED')
+                  AND d.total_signatures>1 AND d.current_signed_filename IS NOT NULL
+                  AND d.current_revision=d.total_signatures-(s.status='FENICIA')
+                  AND (SELECT COUNT(*) FROM signatures WHERE document_id=d.id)=d.total_signatures
+                  AND (SELECT COUNT(*) FROM signatures WHERE document_id=d.id
+                       AND status='SIGNED')=d.current_revision
+                ORDER BY a.grupo,d.filename,d.id
+            """, (batch['actor_id'], batch['target_id'])).fetchall()
+            ready += len(rows)
+            done += sum(r['status']=='SIGNED' for r in rows)
+            if (owner and owner == session.get('admin_username') == batch['actor_id']
+                    and len(rows) == expected == len({r['id'] for r in rows})):
+                available.extend(r for r in rows if r['status']=='FENICIA')
+    return dict(total=total, ready=ready, done=done, available=len(available)), available
+
+
+@actas.get('/api/actas/fenicia')
+def external_progress():
+    error = require_admin_api()
+    if error:
+        return error
+    return jsonify(external_stage()[0])
+
+
+@actas.post('/api/actas/fenicia')
+def import_external():
+    from signature_validation import validate_submission, Rejected
+    error = require_admin_api()
+    if error:
+        return error
+    users = load_users()
+    email = session['admin_username']
+    if not email or email != director_email(users):
+        return error_response('Solo Dirección puede incorporar las actas de Fenicia.', 403)
+    account = next(u for u in users if u['email']==email)
+    rows = external_stage()[1]
+    if not rows:
+        return error_response('No hay actas listas para incorporar desde Fenicia.', 409)
+    upload = request.files.get('pdf')
+    if not upload:
+        return error_response('Selecciona el PDF firmado en Fenicia.')
+    data = upload.read(32 * MB + 1)
+    if len(data) > 32 * MB or not data.startswith(b'%PDF-'):
+        return error_response('Se necesita un PDF de hasta 32 MB.')
+    folder = Path(current_app.config['SIGNED_FOLDER']).resolve()
+    # Fenicia may rename the file. Match the exact previously signed bytes.
+    for row in rows:
+        revision = row['current_revision']
+        prefix = f"{row['id']}_rev_{revision}_SIGNED_"
+        path = folder / row['current_signed_filename']
+        if (path.parent != folder or not path.name.startswith(prefix)
+                or path.is_symlink() or not path.is_file()):
+            return error_response('Falta una versión del profesorado.', 409)
+        previous = path.read_bytes()
+        if previous.startswith(b'%PDF-') and data.startswith(previous):
+            break
+    else:
+        return error_response('No coincide con un acta pendiente. Comprueba si ya se importó.', 409)
+    try:
+        method = validate_submission(previous, data, revision, account=account)
+    except Rejected as exc:
+        return error_response(str(exc), 503 if exc.reason in ('unavailable','identity_unavailable') else 422)
+    if method != 'document_id':
+        return error_response('No se pudo verificar la identidad de Dirección.', 422)
+    name = f"{row['id']}_rev_{revision+1}_SIGNED_{row['filename']}"
+    target = folder / name
+    created = False
+    try:
+        with get_db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            changed = db.execute("""UPDATE signatures SET status='SIGNED', signature_date=datetime('now','localtime')
+                WHERE id=? AND document_id=? AND user_email=? AND status='FENICIA'""",
+                (row['sig_id'], row['id'], email))
+            if changed.rowcount != 1:
+                return error_response('El acta ya se ha actualizado.', 409)
+            updated = db.execute("""UPDATE documents SET current_signed_filename=?,current_revision=current_revision+1
+                WHERE id=? AND current_revision=? AND current_signed_filename=?""",
+                (name,row['id'],revision,path.name))
+            if updated.rowcount != 1:
+                db.rollback()
+                return error_response('Ha cambiado la versión del acta.', 409)
+            with target.open('xb') as f:
+                created = True
+                f.write(data)
+            db.execute("""INSERT INTO audit_logs(actor_type,actor_id,action,target_type,target_id,details_json)
+                VALUES ('admin',?,'firma_direccion_fenicia','document',?,?)""",
+                (email, row['id'], json.dumps({'sha256':hashlib.sha256(data).hexdigest(),
+                                               'fecha_registrada':'importacion'})))
+    except Exception:
+        if created:
+            target.unlink(missing_ok=True)
+        raise
+    return jsonify(group=row['grupo'])

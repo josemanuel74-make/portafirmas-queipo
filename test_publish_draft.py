@@ -36,7 +36,12 @@ class PublishTest(unittest.TestCase):
                 self.pub.commit_batch('key', self.files * 2, self.people, self.emails[1])
             self.assertFalse(list(self.path.glob('*.pdf')))
             _, notices = self.pub.commit_batch('key', self.files, self.people, self.emails[1])
-            self.assertEqual(len(notices), 2)
+            self.assertEqual(list(notices), self.emails[:1])
+            with get_db() as db:
+                from remind_actas import pending
+                self.assertEqual([r['user_email'] for r in pending(db, 'scheduled-key')], self.emails[:1])
+                self.assertEqual(db.execute("SELECT user_email FROM signatures WHERE status='FENICIA'").fetchone()[0],
+                                 self.emails[1])
             with self.assertRaises(ValueError):
                 self.pub.commit_batch('key', self.files, self.people, self.emails[1])
             with get_db() as db:

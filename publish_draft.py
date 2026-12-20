@@ -62,9 +62,14 @@ def prepare():
             configured_account(user)
     size = (len(files), len(recipients), sum(len(f[1]) for f in files))
     require(size == (66, 148, 865), 'Reparto distinto del aprobado')
+    # La referencia aprobada identifica el conjunto de firmantes de ambos sistemas.
+    local = [email for f in files for email in f[1] if email != director]
+    require(all(director in f[1] and len(f[1]) > 1 for f in files)
+            and (len(set(local)), len(local)) == (147, 799), 'Revisar reparto de firmas')
+    print('Portafirmas: 147 avisos, 799 firmas. Dirección en Fenicia: 66 firmas.')
     key = hashlib.sha256(json.dumps([draft, fp_actas.version(), REPLY_TO,
         app.config['PUBLIC_BASE_URL'], [(f[0], f[1]) for f in files]], sort_keys=True).encode()).hexdigest()
-    print('Actas, avisos y firmas', size, 'Referencia', key, flush=True)
+    print('Actas, personas y firmas totales', size, 'Referencia', key, flush=True)
     return key, files, people, director
 
 
@@ -81,7 +86,11 @@ def commit_batch(key, files, people, director):
             for group, emails, name, data, digest in files:
                 require(not actas.already_sent(db, digest), 'Acta ya enviada')
                 actas.store_acta(db, batch, paths, notifications, people, director, group,
-                                 emails, name, data, digest, 'programacion')
+                                 emails, name, data, digest, 'programacion', external=True)
+            require(director not in notifications, 'Dirección debe firmar en Fenicia')
+            db.execute("""INSERT INTO audit_logs(actor_type,actor_id,action,target_type,target_id,details_json)
+                          VALUES ('system',?,'direccion_fenicia','lote',?,?)""",
+                       (director, batch, json.dumps({'total': len(files)})))
             db.execute("""INSERT INTO audit_logs(actor_type,action,target_type,target_id)
                           VALUES ('system','lote_programado','lote',?)""", (batch,))
     except Exception:

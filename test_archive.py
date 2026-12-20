@@ -69,3 +69,53 @@ class ArchiveTest(unittest.TestCase):
         self.login('admin')
         (self.root / 'uno_rev_1_SIGNED_doc.pdf').unlink()
         self.assertEqual(self.client.get(self.url+'/oficiales.zip').status_code, 409)
+
+    def external(self):
+        with get_db() as db:
+            db.execute("""INSERT INTO audit_logs(actor_type,actor_id,action,target_type,target_id,details_json)
+                VALUES ('system','owner','direccion_fenicia','lote','scheduled-key','{"total":2}')""")
+            for doc in ('uno','dos'):
+                db.execute("UPDATE actas_sent SET batch='scheduled-key' WHERE doc_id=?", (doc,))
+                db.execute("UPDATE documents SET total_signatures=2 WHERE id=?", (doc,))
+                db.execute("""INSERT INTO signatures(id,document_id,status,user_name,user_email)
+                    VALUES(?,?,'FENICIA','Dirección','owner')""", ('ext-'+doc,doc))
+        self.login('owner')
+        self.url2 = '/api/actas/fenicia'
+        self.zip = self.url + '/fenicia.zip'
+        self.enterContext(patch.object(actas,'load_users',return_value=[dict(email='owner')]))
+
+    def test_external_access(self):
+        self.external()
+        self.assertEqual(self.client.get(self.url).json['oficiales'],0)
+        self.assertEqual(self.client.get(self.url2).json['available'],2)
+        with self.client.get(self.zip) as result:
+            with ZipFile(BytesIO(result.data)) as z:
+                self.assertEqual(len(z.namelist()),2)
+                self.assertEqual(z.read(z.namelist()[0]),self.payload)
+        self.login('admin')
+        self.assertEqual(self.client.get(self.zip).status_code,404)
+        self.assertEqual(self.client.post(self.url2).status_code,403)
+        self.login('owner')
+        with get_db() as db:
+            db.execute("UPDATE signatures SET status='PENDING' WHERE id='dos'")
+        self.assertEqual(self.client.get(self.zip).status_code,404)
+        self.assertEqual(self.client.get(self.url2).json['ready'],1)
+        self.assertEqual(self.client.post(self.url2).status_code,409)
+
+    def test_external_import(self):
+        import signature_validation as val
+        self.external()
+        (self.root/'dos_rev_1_SIGNED_doc.pdf').write_bytes(self.payload+b'dos')
+        def upload(data):
+            return self.client.post(self.url2,data={'pdf':(BytesIO(data),'renombrado.pdf')})
+        final=self.payload+b'otra firma'
+        with patch.object(val,'validate_submission',side_effect=val.Rejected('different_holder')):
+            self.assertEqual(upload(final).status_code,422)
+        self.assertEqual(upload(b'%PDF-distinto').status_code,409)
+        with patch.object(val,'validate_submission',return_value='document_id'):
+            self.assertEqual(upload(final).status_code,200)
+            self.assertEqual(upload(final).status_code,409)
+        self.assertEqual(self.client.get(self.url2).json,dict(available=1,ready=2,done=1,total=2))
+        with self.client.get(self.url+'/oficiales.zip') as result:
+            with ZipFile(BytesIO(result.data)) as z:
+                self.assertEqual(z.read(z.namelist()[0]),final)

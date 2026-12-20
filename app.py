@@ -528,8 +528,8 @@ def save_signed(sig_id):
     sig, auth_error = get_signature_for_session(sig_id)
     if auth_error:
         return auth_error
-    if sig['status'] == 'SIGNED':
-        return error_response("El documento ya estaba firmado", 409)
+    if sig['status'] != 'PENDING':
+        return error_response("Esta firma no está pendiente en Portafirmas", 409)
 
     data = request.get_json(silent=True) or {}
     signed_b64 = data.get('signed_b64')

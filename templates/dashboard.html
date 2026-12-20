@@ -59,6 +59,21 @@
         <div id="dashboard-feedback" class="feedback" style="display: none;"></div>
 
         <div class="metrics" id="totals"></div>
+        <section id="fenicia" class="section-card" style="margin:1rem 0" hidden>
+            <h2 class="subtle-heading">Firma final de Dirección en Fenicia</h2>
+            <p id="stageProgress" role="status"></p>
+            <p class="section-intro" id="stageHelp"></p>
+            <div id="stageActions" hidden>
+                <a class="btn-primary" style="display:inline-block;width:auto;text-decoration:none"
+                   href="/api/actas/terminadas/fenicia.zip">Descargar para Fenicia</a>
+                <form id="returnFiles" style="margin-top:1rem">
+                    <label for="finalPdfs">PDF originales firmados en Fenicia</label>
+                    <input type="file" id="finalPdfs" name="pdf" accept="application/pdf,.pdf" multiple required>
+                    <button class="btn-primary" style="width:auto" type="submit">Verificar e importar</button>
+                </form>
+            </div>
+            <div id="importResult" role="status" style="white-space:pre-wrap;overflow-wrap:anywhere"></div>
+        </section>
         <section class="section-card" style="margin:1rem 0" aria-labelledby="archive-title">
             <h2 class="subtle-heading" id="archive-title">Descargar actas terminadas</h2>
             <p class="section-intro">El ZIP reúne todas las actas con todas las firmas, independientemente de los filtros. Cada PDF conserva sus firmas y se identifica por grupo y evaluación.</p>
@@ -194,6 +209,33 @@
         byId('refresh').onclick=()=>loadDashboard().catch(e=>setFeedback(e.message));
         byId('findDoc').oninput=renderDashboard;
         byId('state').onchange=renderDashboard;
+        byId('returnFiles').onsubmit=async event=>{
+            event.preventDefault();
+            const button=event.currentTarget.querySelector('button');
+            const input=byId('finalPdfs'), result=byId('importResult');
+            if(button.disabled)return;
+            const files=Array.from(input.files);
+            button.disabled=input.disabled=true;
+            const errors=[];
+            let imported=0;
+            try{
+                for(const [i,file] of files.entries()){
+                    result.textContent='Verificando '+(i+1)+' de '+files.length+'…';
+                    const form=new FormData();
+                    form.append('pdf',file);
+                    try {
+                        const r=await fetch('/api/actas/fenicia',{method:'POST',body:form,headers:{'X-CSRF-Token':csrfToken}});
+                        const response=await r.json();
+                        if(!r.ok)throw Error(response.error||'No se pudo verificar el PDF.');
+                        imported++;
+                    } catch(err){errors.push(file.name+' · '+err.message);}
+                }
+                result.textContent=['Importadas '+imported+' de '+files.length,...errors].join('\n');
+                input.value='';
+                await loadDashboard();
+            } catch(err){setFeedback(err.message);}
+            finally{button.disabled=input.disabled=false;}
+        };
         async function loadDashboard() {
             const container = document.getElementById('dashboard-items');
             container.innerHTML = '';
@@ -212,6 +254,17 @@
 
             documents=data;
             renderDashboard();
+            const stage=await fetch('/api/actas/fenicia');
+            if(!stage.ok)throw Error('No se pudo consultar la firma de Dirección.');
+            const f=await stage.json();
+            byId('fenicia').hidden=!f.total;
+            byId('stageProgress').textContent=f.ready+' de '+f.total+' actas con todas las firmas docentes · '+f.done+' definitivas importadas';
+            byId('stageActions').hidden=!f.available;
+            byId('stageHelp').textContent=f.available
+                ? 'Descarga el ZIP, extrae los PDF y fírmalos en la bandeja de Fenicia. Después selecciona aquí los PDF firmados, sin imprimirlos ni modificarlos.'
+                : f.done===f.total ? 'Las actas ya están en la descarga de terminadas.'
+                : f.ready===f.total ? 'Dirección puede descargar las actas para firmarlas en Fenicia.'
+                : 'Cuando termine todo el profesorado, Dirección podrá descargar el lote aquí. No se envía automáticamente a Fenicia.';
             const archives=byId('archives');
             archives.replaceChildren();
             const counts=await fetch('/api/actas/terminadas');
@@ -245,14 +298,15 @@
             });
             const total=data.reduce((n,d)=>n+d.total_signatures,0);
             const signed=data.reduce((n,d)=>n+d.signed_count,0);
+            const external=data.reduce((n,d)=>n+d.signatures.filter(s=>s.status==='FENICIA').length,0);
             const pending=new Map();
             for(const d of data) for(const sig of d.signatures){
-                if(sig.status==='SIGNED') continue;
+                if(sig.status!=='PENDING') continue;
                 const key=sig.user_email;
                 if(!pending.has(key)) pending.set(key,{name:sig.user_name,files:[]});
                 pending.get(key).files.push(d.filename);
             }
-            byId('totals').innerHTML=[[data.length,'Documentos'],[data.filter(d=>d.signed_count===d.total_signatures).length,'Completados'],[signed+' / '+total,'Firmas recibidas'],[total-signed,'Firmas pendientes'],[total?Math.round(signed/total*100)+'%':'—','Progreso global']].map(([n,t])=>'<div><b>'+n+'</b>'+t+'</div>').join('');
+            byId('totals').innerHTML=[[data.length,'Documentos'],[data.filter(d=>d.signed_count===d.total_signatures).length,'Completados'],[signed+' / '+total,'Firmas recibidas'],[total-signed-external,'Pendientes en Portafirmas'],[external,'Pendientes en Fenicia'],[total?Math.round(signed/total*100)+'%':'—','Progreso global']].map(([n,t])=>'<div><b>'+n+'</b>'+t+'</div>').join('');
             byId('pendingTitle').textContent='Pendientes por docente · '+pending.size+' personas en los documentos mostrados';
             byId('pendingList').replaceChildren();
             for(const [mail,r] of [...pending].sort((a,b)=>b[1].files.length-a[1].files.length)){
@@ -411,7 +465,7 @@
                             <span style="font-size: 0.8rem; overflow: hidden; text-overflow: ellipsis; overflow-wrap:anywhere;">${escapeHtml(sig.user_name)}</span>
                         </div>
                         <span class="status-badge ${sig.status === 'SIGNED' ? 'status-signed' : 'status-pending'}" style="font-size: 0.65rem; padding: 0.15rem 0.4rem;">
-                            ${sig.status === 'SIGNED' ? 'FIRMADO' : 'PENDIENTE'}
+                            ${sig.status === 'SIGNED' ? 'FIRMADO' : sig.status === 'FENICIA' ? 'FIRMA EN FENICIA' : 'PENDIENTE'}
                         </span>
                     `;
                     listDiv.appendChild(item);
