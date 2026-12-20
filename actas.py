@@ -20,6 +20,7 @@ from flask import Blueprint, current_app, jsonify, render_template, request, ses
 
 from db import get_db, log_audit_event
 from mail_service import send_email
+from actas_email import actas_message
 from security import admin_required, error_response, require_admin_api, sanitize_filename
 from user_directory import directory_rows, load_users
 
@@ -236,11 +237,8 @@ def already_sent(db, digest):
 
 def notify(item):
     email, groups = item
-    url = os.environ.get('PUBLIC_BASE_URL', 'http://127.0.0.1:5002').rstrip('/')
     try:
-        return send_email(email, 'Actas pendientes de firma · Portafirmas Queipo',
-                          f'Tienes {len(groups)} acta(s) pendientes de firma.\n'
-                          f'Grupos: {", ".join(sorted(set(groups)))}\n\nRevisa tu bandeja: {url}/inbox')
+        return send_email(email, *actas_message(groups))
     except Exception:
         return False
 

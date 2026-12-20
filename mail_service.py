@@ -5,7 +5,7 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
 
-def send_email(to_email, subject, body):
+def send_email(to_email, subject, body, html_body=None):
     smtp_user = os.environ.get('SMTP_USER')
     smtp_pass = os.environ.get('SMTP_PASS')
     smtp_server = os.environ.get('SMTP_SERVER', 'smtp.gmail.com')
@@ -18,11 +18,14 @@ def send_email(to_email, subject, body):
 
     try:
         print(f"DEBUG: Conectando a {smtp_server}:{smtp_port}...")
-        msg = MIMEMultipart()
+        msg = MIMEMultipart('alternative' if html_body else 'mixed')
         msg['From'] = f"Portafirmas Queipo <{sender_email}>"
         msg['To'] = to_email
         msg['Subject'] = subject
         msg.attach(MIMEText(body, 'plain', 'utf-8'))
+
+        if html_body:
+            msg.attach(MIMEText(html_body, 'html', 'utf-8'))
 
         with smtplib.SMTP(smtp_server, smtp_port, timeout=10) as server:
             server.starttls(context=ssl.create_default_context())
