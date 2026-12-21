@@ -6,6 +6,7 @@ from signer_identity import configured_account, IdentityError
 import fenicia_slots
 import fp_actas
 from incidents import CLIENT_ERRORS, incidents
+from participation import participation
 from access import authenticate
 import json
 import os
@@ -234,7 +235,8 @@ def inbox():
 @app.route('/dashboard')
 @admin_required
 def dashboard():
-    return render_template('dashboard.html', incidents=incidents())
+    return render_template('dashboard.html', incidents=incidents(),
+                           tracking=participation(request.args.get('lote')))
 
 
 @app.route('/admin/login')

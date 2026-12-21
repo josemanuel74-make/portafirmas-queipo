@@ -1,0 +1,88 @@
+{% if tracking %}
+<style>
+    #participacion { margin:1rem 0 }
+    #participacion summary { cursor:pointer; padding:.78rem .1rem; font-weight:600 }
+    #participacion details { border-top:1px solid #e2e8f0 }
+    #participacion .track-tools { display:flex; flex-wrap:wrap; gap:.6rem; align-items:center; margin:1rem 0 }
+    #participacion .track-tools input, #participacion select { width:auto; max-width:100%; margin:0; padding:.6rem; border:1px solid #94a3b8; border-radius:8px }
+    #participacion input { flex:1; min-width:10rem }
+    #participacion .track-scroll { max-height:23rem; overflow:auto }
+    #participacion table { border-collapse:collapse; width:100%; font-size:.86rem; text-align:left }
+    #participacion th, #participacion td { padding:.65rem; border-bottom:1px solid #e2e8f0; line-height:1.5 }
+    #participacion th { position:sticky; top:0; background:#edf3fa; color:#173d69 }
+    #participacion td:first-child { min-width:12rem }
+    #participacion td:last-child { min-width:10rem; overflow-wrap:anywhere }
+    #participacion .status-badge { margin-left:.4rem }
+</style>
+<section class="section-card" id="participacion" aria-labelledby="track-title">
+    <div class="audit-top">
+        <h2 class="subtle-heading" id="track-title">Accesos y firmas del profesorado</h2>
+        <a href="#participacion" onclick="location.hash='participacion';location.reload();return false">Actualizar listados</a>
+    </div>
+    <p class="section-intro">{{ tracking.total }} docentes · {{ tracking.current.total }} actas · Desde el {{ tracking.current.label }} (hora de Melilla)</p>
+    <p class="section-intro">El acceso se confirma al validar el código. Las firmas y los grupos corresponden al lote seleccionado. Los errores incluyen otros documentos pendientes desde esa fecha.</p>
+    <div class="track-tools">
+        {% if tracking.batches|length > 1 %}
+        <form action="/dashboard#participacion" method="get">
+            <select name="lote" aria-label="Lote de actas" onchange="this.form.submit()">
+            {% for batch in tracking.batches %}
+                <option value="{{ batch.batch }}" {% if batch.batch == tracking.current.batch %}selected{% endif %}>{{ batch.label }} · {{ batch.total }} actas</option>
+            {% endfor %}
+            </select>
+        </form>
+        {% endif %}
+        <input id="track-search" type="search" aria-label="Buscar por docente o grupo pendiente" placeholder="Buscar por docente o grupo pendiente">
+        <span id="track-result" role="status"></span>
+        <a href="#incidencias">Ver detalle de errores</a>
+    </div>
+    {% for key, title, badge in [('entered','Han entrado sin firmar actas y sin errores pendientes','status-pending'),
+                                  ('errors','Con errores de firma pendientes','status-failure'),
+                                  ('absent','Sin acceso registrado','audit-pill'),
+                                  ('partial','Han firmado parte del lote sin errores pendientes','audit-pill'),
+                                  ('complete','Han firmado todas sus actas','status-success')] %}
+    {% set rows = tracking.groups[key] %}
+    <details data-list="{{ key }}">
+        <summary>{{ title }} <span class="status-badge {{ badge }}">{{ rows|length }}</span></summary>
+        {% if rows %}
+        <div class="track-scroll">
+        <table aria-label="{{ title }}">
+            <thead><tr><th>Docente</th><th>Último acceso</th>
+                {% if key == 'errors' %}<th>Fallos</th><th>Último fallo</th>{% endif %}
+                <th>Firmadas</th><th>Pendientes</th><th>Grupos pendientes</th></tr></thead>
+            <tbody>
+            {% for p in rows %}
+            <tr><td>{{ p.name }}</td><td>{{ p.access }}</td>
+                {% if key == 'errors' %}<td>{{ p.errors }}</td><td>{{ p.failure }}</td>{% endif %}
+                <td>{{ p.signed }}</td><td>{{ p.pending|length }}</td><td>{{ p.pending|join(' · ') or '—' }}</td></tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        </div>
+        {% else %}<p class="section-intro">No hay docentes en este apartado.</p>{% endif %}
+    </details>
+    {% endfor %}
+</section>
+<script>
+(() => {
+    const panel = document.getElementById('participacion');
+    const normalize = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+    panel.querySelector('#track-search').addEventListener('input', event => {
+        const words = normalize(event.target.value.trim()).split(/\s+/).filter(Boolean);
+        let count = 0;
+        for (const section of panel.querySelectorAll('details')) {
+            let hits = 0;
+            for (const row of section.querySelectorAll('tbody tr')) {
+                const text = normalize(row.cells[0].textContent + ' ' + row.cells[row.cells.length-1].textContent);
+                row.hidden = !words.every(word => text.includes(word));
+                if (!row.hidden) hits++;
+            }
+            section.hidden = !!words.length && !hits;
+            section.open = !!words.length && hits > 0;
+            section.querySelector('summary span').textContent = hits;
+            count += hits;
+        }
+        panel.querySelector('#track-result').textContent = words.length ? count + (count===1?' resultado':' resultados') : '';
+    });
+})();
+</script>
+{% endif %}
