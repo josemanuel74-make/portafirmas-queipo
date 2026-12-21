@@ -15,6 +15,13 @@ REASONS = {
     'slot': 'Revisar la casilla de firma del docente en el acta.',
 }
 DETAILS = {
+    'path_relative': 'Nombre relativo de lista no reconocido',
+    'path_directory': 'Nombre de directorio de lista no reconocido',
+    'path_empty': 'Punto de distribución sin nombre',
+    'path_name': 'Nombre de lista en formato no admitido',
+    'path_protocol': 'Protocolo de lista no admitido',
+    'path_no_scheme': 'Dirección de lista sin protocolo',
+    'path_ldap': 'No se pudo identificar la partición LDAP',
     'path_missing': 'El certificado no indica dónde consultar la lista',
     'path_host': 'Servidor de listas no reconocido',
     'path_scheme': 'Tipo de dirección de la lista no compatible',

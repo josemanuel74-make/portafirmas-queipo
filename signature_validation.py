@@ -83,13 +83,33 @@ _PROFILES = {
 }
 
 
+def _partition_name(value, profile):
+    """Solo se reutiliza el identificador de partición del emisor ya verificado."""
+    folder, prefix, _ = profile
+    if re.fullmatch(prefix + r'-?[0-9]{1,9}', value, re.I | re.ASCII):
+        return f'/{folder}/{value.upper()}.crl'
+
+
 def _partition_path(url, profile):
-    folder, prefix, ldap_host = profile
-    if url.scheme == 'ldap' and ldap_host and url.netloc.lower() in (ldap_host, ldap_host + ':389'):
-        match = re.match(r'/cn=(' + prefix + r'-?[0-9]{1,9})(?:,|$)', unquote(url.path), re.I | re.ASCII)
-        if match:
-            return f'/{folder}/{match[1].upper()}.crl'
-    return None
+    _, _, ldap_host = profile
+    if not ldap_host or url.scheme not in ('ldap', 'ldaps'):
+        return None
+    port = ':389' if url.scheme == 'ldap' else ':636'
+    if url.netloc.lower() not in (ldap_host, ldap_host + port, ldap_host + '.', ldap_host + '.' + port):
+        return None
+    dn = unquote(url.path).lstrip('/')
+    first = re.split('[,;]', dn, maxsplit=1)[0].strip()
+    key, sep, value = first.partition('=')
+    if sep and key.strip().lower() in ('cn', '2.5.4.3'):
+        return _partition_name(value.strip(), profile)
+
+
+def _directory_path(rdn, profile):
+    # La hoja del nombre debe identificar una única lista, nunca la persona.
+    if len(rdn) == 1:
+        attr = next(iter(rdn))
+        if attr.oid == x509.NameOID.COMMON_NAME:
+            return _partition_name(attr.value, profile)
 
 
 def public_path(cert):
@@ -99,29 +119,49 @@ def public_path(cert):
         raise Rejected('unavailable', 'path_missing') from None
     profile = next((p for name, p in _PROFILES.items() if cert.issuer == authority(name).subject), None)
     alternative = set()
-    diagnosis = 'path_scheme'
+    diagnosis = 'path_empty'
     for point in points:
+        if isinstance(point.relative_name, x509.RelativeDistinguishedName):
+            diagnosis = 'path_relative'
+            if profile and not point.crl_issuer:
+                path = _directory_path(point.relative_name, profile)
+                if path:
+                    alternative.add(path)
         for location in point.full_name or ():
-            if not isinstance(location, x509.UniformResourceIdentifier):
+            if isinstance(location, x509.DirectoryName):
+                diagnosis = 'path_directory'
+                if profile and location.value.rdns and not point.crl_issuer:
+                    path = _directory_path(location.value.rdns[-1], profile)
+                    if path:
+                        alternative.add(path)
                 continue
+            if not isinstance(location, x509.UniformResourceIdentifier):
+                diagnosis = 'path_name'
+                continue
+            raw = location.value.strip()
+            # Algunos puntos vienen etiquetados o con la URI completa escapada.
+            raw = re.sub(r'^uri:\s*', '', raw, flags=re.I | re.ASCII)
+            if re.match(r'^(?:ldaps?|https?)%3a', raw, re.I | re.ASCII):
+                raw = unquote(raw)
             try:
-                url = urlsplit(location.value.strip())
+                url = urlsplit(raw)
             except ValueError:
                 diagnosis = 'path_format'
                 continue
-            if url.scheme == 'ldap' and profile:
+            if url.scheme in ('ldap', 'ldaps') and profile:
+                diagnosis = 'path_ldap'
                 path = _partition_path(url, profile)
                 if path:
                     alternative.add(path)
                 continue
             if url.scheme not in ('http', 'https'):
+                diagnosis = 'path_protocol' if url.scheme else 'path_no_scheme'
                 continue
             host = 'www.cert.fnmt.es'
             port = ':443' if url.scheme == 'https' else ':80'
             if url.netloc.lower() not in (host, host + port, host + '.', host + '.' + port):
                 diagnosis = 'path_host'
                 continue
-            # Admitir escapes de caracteres simples, nunca separadores ni recorridos.
             path = unquote(url.path)
             if path.count('/') == url.path.count('/') and re.fullmatch(
                     r'/[a-z0-9_-]+/[a-z0-9_-]+[.]crl', path, re.I | re.ASCII):
