@@ -24,7 +24,7 @@ class ValidationTest(TestCase):
         for scenario, reason in [('expired','unavailable'),('revoked','revoked'),('offline','unavailable')]:
             crl=Mock(issuer=issuer.subject,last_update_utc=now-timedelta(days=2),
                      next_update_utc=now+timedelta(days=-1 if scenario=='expired' else 1))
-            with patch.object(v,'public_path',return_value='/test/CRL.crl'), patch.object(v,'fetch_crl',
+            with patch.object(v,'_download_crl',return_value=crl), patch.object(v,'public_path',return_value='/test/CRL.crl'), patch.object(v,'fetch_crl',
                     side_effect=TimeoutError if scenario=='offline' else None,return_value=crl), patch.dict(v._cache,clear=True):
                 with self.assertRaises(v.Rejected) as error:
                     v.current_crl(leaf,issuer)

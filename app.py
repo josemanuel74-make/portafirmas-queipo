@@ -5,6 +5,7 @@ from signature_validation import validate_submission, Rejected
 from signer_identity import configured_account, IdentityError
 import fenicia_slots
 import fp_actas
+from incidents import incidents
 from access import authenticate
 import json
 import os
@@ -233,7 +234,7 @@ def inbox():
 @app.route('/dashboard')
 @admin_required
 def dashboard():
-    return render_template('dashboard.html')
+    return render_template('dashboard.html', incidents=incidents())
 
 
 @app.route('/admin/login')
@@ -446,6 +447,28 @@ def sign_document_api(sig_id):
     return error_response('Es obligatorio firmar con certificado mediante AutoFirma.', 410)
 
 
+def record_failure(sig, reason, action='signature_rejected'):
+    log_audit_event(action, 'signer', sig['user_email'], 'signature', sig['id'],
+                    status='FAILURE', details={'reason': reason, 'document_id': sig['document_id']})
+
+
+@app.post('/api/autofirma_error/<sig_id>')
+def autofirma_error(sig_id):
+    sig, error = get_signature_for_session(sig_id)
+    if error:
+        return error
+    if sig['status'] != 'PENDING':
+        return '', 409
+    # Nunca almacenar mensajes del dispositivo, certificados ni nombres de archivos.
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or data.get('reason') not in ('autofirma', 'rubric'):
+        return '', 400
+    if not fetch_one('''SELECT 1 FROM audit_logs WHERE target_id=? AND action='autofirma_error'
+                         AND created_at>=datetime('now','-10 seconds') LIMIT 1''', (sig_id,)):
+        record_failure(sig, data['reason'], 'autofirma_error')
+    return '', 204
+
+
 @app.route('/api/prepare_signature/<sig_id>')
 def prepare_signature(sig_id):
     sig, auth_error = get_signature_for_session(sig_id)
@@ -457,6 +480,7 @@ def prepare_signature(sig_id):
     try:
         configured_account(get_allowed_user_map().get(session['user_email']))
     except IdentityError as exc:
+        record_failure(sig, exc.reason)
         return error_response(str(Rejected(exc.reason)), 503 if exc.reason == 'identity_unavailable' else 422)
 
     doc = fetch_one('SELECT * FROM documents WHERE id = ?', (sig['document_id'],))
@@ -488,6 +512,7 @@ def prepare_signature(sig_id):
         else:
             slot = fenicia_slots.slot_for(boxes, sig['user_name'], sig['user_name']==DIRECTOR_NAME)
             if not slot:
+                record_failure(sig, 'slot')
                 return error_response('No se ha identificado una casilla segura para tu nombre. Revisa el acta con Dirección.', 409)
             extra_params = fenicia_slots.params(slot)
         # Evitar índices XRef incompatibles con la validación de firmas sucesivas.
@@ -587,7 +612,8 @@ def save_signed(sig_id):
             current_revision, account=account)
     except Rejected as exc:
         log_audit_event('signature_rejected', 'signer', sig['user_email'], 'signature', sig_id,
-                        status='FAILURE', details={'reason': exc.reason, 'document_id': doc['id']})
+                        status='FAILURE', details={'reason': exc.reason, 'document_id': doc['id'],
+                                                   'stage': exc.stage, 'diagnostic': exc.diagnostic})
         return error_response(str(exc), 503 if exc.reason in ('unavailable', 'identity_unavailable') else 422)
 
     next_revision = current_revision + 1

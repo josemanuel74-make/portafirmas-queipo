@@ -460,6 +460,14 @@
                                     btn.disabled = false;
                                     btn.innerText = 'Firmar';
                                 }
+                                if (!/cancel/i.test(String(type) + ' ' + String(message))) {
+                                    const reason = /SAF_09/i.test(message || '') ? 'rubric' : 'autofirma';
+                                    fetch('/api/autofirma_error/' + encodeURIComponent(sigId), {
+                                        method: 'POST', keepalive: true,
+                                        headers: {'Content-Type':'application/json', 'X-CSRF-Token':csrfToken},
+                                        body: JSON.stringify({reason})
+                                    }).catch(() => {});
+                                }
                                 const msg = /caduc|expir|revoc|not yet valid/i.test(message || '')
                                     ? 'AutoFirma no acepta el certificado. Comprueba su vigencia o elige otro. El documento sigue pendiente.'
                                     : (message || 'Firma interrumpida.');

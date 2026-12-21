@@ -1,0 +1,24 @@
+<section class="section-card" id="incidencias" style="margin:1rem 0">
+    <div class="audit-top">
+        <h2 class="subtle-heading">Incidencias de firma</h2>
+        <a href="/dashboard#incidencias" onclick="location.hash='incidencias';location.reload();return false">Actualizar incidencias</a>
+    </div>
+    <p class="section-intro">Último error por documento, en hora de Melilla. Los intentos son fallos registrados. El total pendiente incluye todas las firmas del docente.</p>
+    {% for state, title in [('PENDING','Con errores pendientes'), ('SIGNED','Firmaron después del error')] %}
+    <details style="margin-top:1rem" {% if state == 'PENDING' %}open{% endif %}>
+        <summary style="cursor:pointer;font-weight:600">{{ title }} <span class="status-badge {{ 'status-failure' if state == 'PENDING' and incidents[state] else 'status-success' }}">{{ incidents[state]|length }} docente{{ 's' if incidents[state]|length != 1 else '' }}</span></summary>
+        <div style="max-height:26rem;overflow:auto">
+        {% for person in incidents[state] %}
+        <article class="audit-item" style="margin-top:.65rem">
+            <div class="audit-top"><strong>{{ person.name }}</strong>
+                <span>{{ person.attempts }} fallo{{ 's' if person.attempts != 1 else '' }} · {{ person.pending }} pendiente{{ 's' if person.pending != 1 else '' }} en total</span>
+            </div>
+            {% for item in person['items'] %}
+            <p class="section-intro"><strong>{{ item.group }}</strong> · {{ item.time }} · {{ item.message }}</p>
+            {% endfor %}
+        </article>
+        {% else %}<p>Sin incidencias en este apartado.</p>{% endfor %}
+        </div>
+    </details>
+    {% endfor %}
+</section>

@@ -30,7 +30,7 @@ class Rejected(Exception):
         'expired': 'El certificado ha caducado. Renuévalo o selecciona otro vigente.',
         'future': 'El certificado todavía no está vigente. Comprueba su fecha de inicio o elige otro.',
         'revoked': 'El certificado está revocado. Selecciona otro vigente o solicita uno nuevo a la FNMT.',
-        'issuer': 'Usa un certificado personal de la FNMT de Ciudadano o Sector Público. Si lo necesitas, consulta con Dirección.',
+        'issuer': 'El emisor elegido no está admitido. Vuelve a firmar y elige tu certificado personal FNMT de Ciudadano o Sector Público. Si ya lo elegiste, comunica a Dirección solo el nombre del emisor.',
         'usage': 'El certificado elegido no permite esta firma. Selecciona un certificado personal de firma.',
         'unavailable': 'No podemos comprobar ahora el estado del certificado con la FNMT. Inténtalo más tarde. Si persiste, avisa a Dirección.',
         'trust': 'No se ha podido validar la cadena del certificado. Compruébalo con la FNMT o consulta con Dirección.',
@@ -38,7 +38,9 @@ class Rejected(Exception):
         'document': 'El documento recibido no coincide con la versión pendiente. Recarga la bandeja y firma la versión actual.',
     }
 
-    def __init__(self, reason):
+    def __init__(self, reason, diagnostic=None):
+        self.diagnostic = diagnostic
+        self.stage = None
         self.reason = reason
         super().__init__(self.messages[reason] + ' El documento sigue pendiente.')
 
@@ -81,26 +83,32 @@ def public_path(cert):
             if (url.scheme in ('http', 'https') and url.netloc == 'www.cert.fnmt.es'
                     and re.fullmatch(r'/[a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+[.]crl', url.path, re.I)):
                 return url.path
-    raise Rejected('unavailable')
+    raise Rejected('unavailable', 'path')
 
 
-def _download_crl(path, timeout):
+def _download_crl(path, timeout, *, refresh=False):
     # Servidor fijo, sin redirecciones ni parámetros procedentes del navegador.
     conn = HTTPConnection('www.cert.fnmt.es', timeout=timeout)
     try:
-        conn.request('GET', path)
+        if refresh:
+            conn.request('GET', path, headers={'Cache-Control': 'no-cache', 'Pragma': 'no-cache'})
+        else:
+            conn.request('GET', path)
         response = conn.getresponse()
         if response.status in (408, 429, 500, 502, 503, 504) and not response.getheader('Retry-After'):
             raise ConnectionError('Servicio FNMT temporalmente no disponible')
         if response.status != 200:
-            raise Rejected('unavailable')
+            raise Rejected('unavailable', f'http_{response.status}')
         limit = 16 * 1024 * 1024
         data = response.read(limit + 1)
         if len(data) > limit:
-            raise Rejected('unavailable')
+            raise Rejected('unavailable', 'size')
         if not data or response.length:
             raise IncompleteRead(data)
-        return x509.load_der_x509_crl(data)
+        try:
+            return x509.load_der_x509_crl(data)
+        except ValueError:
+            raise Rejected('unavailable', 'format') from None
     finally:
         conn.close()
 
@@ -112,12 +120,13 @@ def fetch_crl(path):
             time.sleep(delay)
         try:
             return _download_crl(path, timeout)
-        except (OSError, IncompleteRead):
-            continue
-    raise Rejected('unavailable')
+        except (OSError, IncompleteRead) as exc:
+            last = 'timeout' if isinstance(exc, TimeoutError) else 'offline'
+    raise Rejected('unavailable', last)
 
 
 def current_crl(cert, issuer):
+    stage = 'autoridad' if issuer in [authority(root) for _, root in ISSUERS] else 'personal'
     try:
         path = public_path(cert)
         key = (issuer.serial_number, path)
@@ -126,20 +135,36 @@ def current_crl(cert, issuer):
         now = datetime.now(timezone.utc)
         if not (cached and deadline > time.monotonic() and
                 cached.last_update_utc <= now < cached.next_update_utc):
-            cached = fetch_crl(path)
-            now = datetime.now(timezone.utc)
-            if (cached.issuer != issuer.subject or not cached.is_signature_valid(issuer.public_key())
-                    or not cached.next_update_utc or not cached.last_update_utc <= now < cached.next_update_utc):
-                raise Rejected('unavailable')
+            # Una respuesta intermedia puede estar caducada. Solo admitir una
+            # lista vigente y firmada por la autoridad correspondiente.
+            for refresh in (False, True):
+                try:
+                    cached = _download_crl(path, 4, refresh=True) if refresh else fetch_crl(path)
+                except Rejected as exc:
+                    if not refresh and exc.diagnostic == 'format':
+                        continue
+                    raise
+                now = datetime.now(timezone.utc)
+                if cached.issuer != issuer.subject or not cached.is_signature_valid(issuer.public_key()):
+                    raise Rejected('unavailable', 'incorrect')
+                if cached.next_update_utc and cached.last_update_utc <= now < cached.next_update_utc:
+                    break
+            else:
+                raise Rejected('unavailable', 'expired')
             with _lock:
                 _cache[key] = (cached, time.monotonic() + 900)
         if cached.get_revoked_certificate_by_serial_number(cert.serial_number) is not None:
             raise Rejected('trust' if cert in [authority(c) for c,_ in ISSUERS] else 'revoked')
         return cached.public_bytes(Encoding.DER)
-    except Rejected:
+    except Rejected as exc:
+        exc.stage = stage
         raise
-    except Exception:
-        raise Rejected('unavailable') from None
+    except Exception as exc:
+        reason = ('timeout' if isinstance(exc, TimeoutError) else
+                  'offline' if isinstance(exc, (OSError, IncompleteRead)) else 'other')
+        error = Rejected('unavailable', reason)
+        error.stage = stage
+        raise error from None
 
 
 def check_dates(leaf):
