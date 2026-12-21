@@ -15,6 +15,11 @@ REASONS = {
     'slot': 'Revisar la casilla de firma del docente en el acta.',
 }
 DETAILS = {
+    'path_missing': 'El certificado no indica dónde consultar la lista',
+    'path_host': 'Servidor de listas no reconocido',
+    'path_scheme': 'Tipo de dirección de la lista no compatible',
+    'path_format': 'Formato de ruta de la lista no reconocido',
+    'path_conflict': 'El certificado indica varias particiones incompatibles',
     'path': 'Sin ruta de consulta admitida', 'offline': 'Conexión interrumpida',
     'timeout': 'Tiempo de espera agotado', 'size': 'Lista demasiado grande',
     'format': 'Respuesta ilegible', 'expired': 'Lista fuera de vigencia',

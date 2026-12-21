@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import threading
 import time
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from signer_identity import IdentityError, require_holder
 from cryptography import x509
@@ -73,17 +73,63 @@ def issuer_for(leaf):
     raise Rejected('issuer')
 
 
+# Perfiles publicados por FNMT. Cada partición procede del certificado firmado.
+# Nunca consultar un servidor LDAP ni utilizar la URL recibida como destino.
+_PROFILES = {
+    'AC_FNMT_Usuarios': ('crlsacusu', 'CRLU', 'ldapusu.cert.fnmt.es'),
+    'AC_Sector_Publico': ('crlsacsp', 'CRL', 'ldapsp.cert.fnmt.es'),
+    'AC_Usuarios_G2': ('crlacusuG2', 'CRL', None),
+    'AC_Sector_Publico_G2': ('crlsacspG2', 'CRL', None),
+}
+
+
+def _partition_path(url, profile):
+    folder, prefix, ldap_host = profile
+    if url.scheme == 'ldap' and ldap_host and url.netloc.lower() in (ldap_host, ldap_host + ':389'):
+        match = re.match(r'/cn=(' + prefix + r'-?[0-9]{1,9})(?:,|$)', unquote(url.path), re.I | re.ASCII)
+        if match:
+            return f'/{folder}/{match[1].upper()}.crl'
+    return None
+
+
 def public_path(cert):
-    points = cert.extensions.get_extension_for_class(x509.CRLDistributionPoints).value
+    try:
+        points = cert.extensions.get_extension_for_class(x509.CRLDistributionPoints).value
+    except x509.ExtensionNotFound:
+        raise Rejected('unavailable', 'path_missing') from None
+    profile = next((p for name, p in _PROFILES.items() if cert.issuer == authority(name).subject), None)
+    alternative = set()
+    diagnosis = 'path_scheme'
     for point in points:
         for location in point.full_name or ():
             if not isinstance(location, x509.UniformResourceIdentifier):
                 continue
-            url = urlsplit(location.value)
-            if (url.scheme in ('http', 'https') and url.netloc == 'www.cert.fnmt.es'
-                    and re.fullmatch(r'/[a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+[.]crl', url.path, re.I)):
-                return url.path
-    raise Rejected('unavailable', 'path')
+            try:
+                url = urlsplit(location.value.strip())
+            except ValueError:
+                diagnosis = 'path_format'
+                continue
+            if url.scheme == 'ldap' and profile:
+                path = _partition_path(url, profile)
+                if path:
+                    alternative.add(path)
+                continue
+            if url.scheme not in ('http', 'https'):
+                continue
+            host = 'www.cert.fnmt.es'
+            port = ':443' if url.scheme == 'https' else ':80'
+            if url.netloc.lower() not in (host, host + port, host + '.', host + '.' + port):
+                diagnosis = 'path_host'
+                continue
+            # Admitir escapes de caracteres simples, nunca separadores ni recorridos.
+            path = unquote(url.path)
+            if path.count('/') == url.path.count('/') and re.fullmatch(
+                    r'/[a-z0-9_-]+/[a-z0-9_-]+[.]crl', path, re.I | re.ASCII):
+                return path
+            diagnosis = 'path_format'
+    if len(alternative) == 1:
+        return alternative.pop()
+    raise Rejected('unavailable', 'path_conflict' if alternative else diagnosis)
 
 
 def _download_crl(path, timeout, *, refresh=False):
