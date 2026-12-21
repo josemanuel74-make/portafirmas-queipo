@@ -6,7 +6,17 @@ from zoneinfo import ZoneInfo
 from db import fetch_all
 from signature_validation import Rejected
 
+CLIENT_ERRORS = {
+    'af_launch': 'El navegador no pudo abrir AutoFirma. Comprobar la instalación y permitir su apertura.',
+    'af_timeout': 'AutoFirma no respondió a tiempo. Cerrar sus ventanas y volver a abrir la bandeja.',
+    'af_io': 'AutoFirma comunicó un fallo de lectura o conexión.',
+    'af_certificate': 'AutoFirma comunicó un problema con el certificado local.',
+    'af_load': 'El navegador no cargó el componente de firma. Recargar la bandeja.',
+    'af_stamp': 'El navegador no pudo crear el sello JPEG. Probar otro navegador.',
+}
+
 REASONS = {
+    **CLIENT_ERRORS,
     'issuer': 'Emisor no reconocido. Seleccionar un certificado personal FNMT de Ciudadano o Sector Público.',
     'unavailable': 'No se pudo verificar el estado con la FNMT. Revisar la consulta antes de pedir otro certificado.',
     'stale_revision': 'Otra persona firmó antes. Abrir la versión actual y volver a firmar.',

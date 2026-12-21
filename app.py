@@ -5,7 +5,7 @@ from signature_validation import validate_submission, Rejected
 from signer_identity import configured_account, IdentityError
 import fenicia_slots
 import fp_actas
-from incidents import incidents
+from incidents import CLIENT_ERRORS, incidents
 from access import authenticate
 import json
 import os
@@ -461,7 +461,7 @@ def autofirma_error(sig_id):
         return '', 409
     # Nunca almacenar mensajes del dispositivo, certificados ni nombres de archivos.
     data = request.get_json(silent=True)
-    if not isinstance(data, dict) or data.get('reason') not in ('autofirma', 'rubric'):
+    if not isinstance(data, dict) or data.get('reason') not in ('autofirma', 'rubric', *CLIENT_ERRORS):
         return '', 400
     if not fetch_one('''SELECT 1 FROM audit_logs WHERE target_id=? AND action='autofirma_error'
                          AND created_at>=datetime('now','-10 seconds') LIMIT 1''', (sig_id,)):

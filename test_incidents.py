@@ -29,14 +29,14 @@ class IncidentTest(TestCase):
         with self.client.session_transaction() as s:
             s['user_email'] = test_access.TEACHER
         self.assertEqual(send('free text'), 400)
-        self.assertEqual(send('rubric'), 204)
-        self.assertEqual(send('rubric'), 204)
+        self.assertEqual(send('af_timeout'), 204)
+        self.assertEqual(send('af_timeout'), 204)
         self.assertNotEqual(self.client.get('/dashboard').status_code, 200)
         with self.client.session_transaction() as s:
             s.update(is_admin=True, admin_username=test_access.ADMIN, admin_since=time.time())
         html = self.client.get('/dashboard').get_data(as_text=True)
         self.assertIn('A &lt;B&gt;', html)
-        self.assertIn('rechazó la imagen', html)
+        self.assertIn('no respondió a tiempo', html)
         with self.app.app_context(), app.get_db() as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM audit_logs WHERE action='autofirma_error'").fetchone()[0], 1)
             db.execute("UPDATE signatures SET status='SIGNED'")

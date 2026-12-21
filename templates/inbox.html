@@ -412,6 +412,26 @@
             }
         }
 
+        function classifyAutoFirma(type, message) {
+            const error = String(type) + ' ' + String(message);
+            if (/cancel/i.test(error)) return null;
+            if (/SAF_09/i.test(error)) return 'rubric';
+            if (/ApplicationNotFoundException/i.test(error)) return 'af_launch';
+            if (/TimeoutException/i.test(error)) return 'af_timeout';
+            if (/caduc|expir|revoc|not yet valid|CertificateException/i.test(error)) return 'af_certificate';
+            if (/IOException/i.test(error)) return 'af_io';
+            return 'autofirma';
+        }
+
+        function reportAutoFirma(sigId, reason) {
+            if (!reason) return;
+            fetch('/api/autofirma_error/' + encodeURIComponent(sigId), {
+                method: 'POST', keepalive: true,
+                headers: {'Content-Type':'application/json', 'X-CSRF-Token':csrfToken},
+                body: JSON.stringify({reason})
+            }).catch(() => {});
+        }
+
         async function runSignature(sigId, isBulk) {
             const btn = document.getElementById(`btn-sign-${sigId}`);
             if (btn) {
@@ -460,25 +480,24 @@
                                     btn.disabled = false;
                                     btn.innerText = 'Firmar';
                                 }
-                                if (!/cancel/i.test(String(type) + ' ' + String(message))) {
-                                    const reason = /SAF_09/i.test(message || '') ? 'rubric' : 'autofirma';
-                                    fetch('/api/autofirma_error/' + encodeURIComponent(sigId), {
-                                        method: 'POST', keepalive: true,
-                                        headers: {'Content-Type':'application/json', 'X-CSRF-Token':csrfToken},
-                                        body: JSON.stringify({reason})
-                                    }).catch(() => {});
-                                }
-                                const msg = /caduc|expir|revoc|not yet valid/i.test(message || '')
-                                    ? 'AutoFirma no acepta el certificado. Comprueba su vigencia o elige otro. El documento sigue pendiente.'
-                                    : (message || 'Firma interrumpida.');
+                                const reason = classifyAutoFirma(type, message);
+                                reportAutoFirma(sigId, reason);
+                                const help = {
+                                    af_launch: 'Abre AutoFirma en tu ordenador y permite que el navegador la abra al volver a firmar.',
+                                    af_timeout: 'AutoFirma no respondió a tiempo. Cierra sus ventanas y vuelve a abrir la bandeja.',
+                                    af_certificate: 'Comprueba la vigencia del certificado elegido en AutoFirma.',
+                                };
+                                const msg = help[reason] || message || 'Firma interrumpida.';
                                 if (!isBulk) setInboxFeedback(msg);
                                 reject(new Error(msg));
                             }
                         );
                     } else {
-                        reject(new Error("AutoScript no cargado"));
+                        reportAutoFirma(sigId, 'af_load');
+                        reject(new Error('No se cargó AutoFirma. Recarga la bandeja y vuelve a intentarlo.'));
                     }
                 } catch (error) {
+                    if (error.message?.startsWith('No se pudo crear el sello JPEG')) reportAutoFirma(sigId, 'af_stamp');
                     if (btn) {
                         btn.disabled = false;
                         btn.innerText = 'Firmar';
