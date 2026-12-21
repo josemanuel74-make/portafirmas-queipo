@@ -388,7 +388,12 @@
             pen.fillText(stamp.signer || stamp.when,605,h/2+2,470);
             pen.fillStyle='#fff';
             pen.fillText(stamp.director?'DIRECCIÓN':'FIRMADO',175,h/2+2,315);
-            return canvas.toDataURL('image/png').split(',')[1];
+            // Algunas versiones de AutoFirma exigen JPEG para signatureRubricImage.
+            const jpeg = canvas.toDataURL('image/jpeg', 0.94);
+            if (!jpeg.startsWith('data:image/jpeg;base64,/9j/')) {
+                throw new Error('No se pudo crear el sello JPEG. Prueba con otro navegador.');
+            }
+            return jpeg.split(',')[1];
         }
 
         async function signDoc(sigId, isBulk = false) {
