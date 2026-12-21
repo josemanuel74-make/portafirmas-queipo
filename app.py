@@ -36,6 +36,8 @@ app = Flask(__name__)
 app.register_blueprint(roster)
 app.register_blueprint(actas)
 apply_app_config(app)
+# Autorizar documentos individuales sin abrir la publicación manual de actas.
+app.config['MANUAL_DOCUMENTS_ENABLED'] = os.getenv('MANUAL_DOCUMENTS_ENABLED', '0') == '1'
 ensure_storage_dirs(app)
 
 with app.app_context():
@@ -59,13 +61,16 @@ def enforce_csrf():
     if request.path in {'/storage', '/retriever'}:
         # El lote programado permite firmar sin habilitar nuevos envíos manuales.
         if (app.config['SESSION_COOKIE_SECURE'] and not app.config['SEND_ENABLED']
+                and not app.config['MANUAL_DOCUMENTS_ENABLED']
                 and not fetch_one("""SELECT 1 FROM actas_sent a JOIN signatures s ON s.document_id=a.doc_id
                                   WHERE a.batch LIKE 'scheduled-%' AND s.status='PENDING' LIMIT 1""")):
             return error_response('Intercambio de firmas pausado.', 403)
         return None
     if request.method not in {'POST', 'PUT', 'PATCH', 'DELETE'}:
         return None
-    if request.endpoint in {'upload_document', 'actas.send'} and not app.config['SEND_ENABLED']:
+    if ((request.endpoint == 'actas.send' or
+         (request.endpoint == 'upload_document' and not app.config['MANUAL_DOCUMENTS_ENABLED']))
+            and not app.config['SEND_ENABLED']):
         return error_response('Los envíos a firma están pausados.', 403)
     return validate_csrf()
 

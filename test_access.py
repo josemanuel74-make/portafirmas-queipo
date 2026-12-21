@@ -21,6 +21,7 @@ class LoginTest(unittest.TestCase):
             import app
             settings.apply_app_config(app.app)
             self.app = app.app
+            self.app.config['MANUAL_DOCUMENTS_ENABLED'] = False
             with self.app.app_context():
                 app.init_db()
         self.app.testing = True
@@ -52,6 +53,27 @@ class LoginTest(unittest.TestCase):
         self.assertEqual(self.post('admin/logout'),200)
         self.client.get('/admin/login')
         self.assertEqual(self.post('admin/login',token=token),401)
+
+    def test_manual_documents_without_actas(self):
+        from io import BytesIO
+        from settings import ensure_storage_dirs
+        self.app.config['MANUAL_DOCUMENTS_ENABLED'] = True
+        ensure_storage_dirs(self.app)
+        self.assertEqual(self.post('upload'), 401)
+        self.assertEqual(self.post('admin/login', token=self.issue()), 200)
+        self.assertEqual(self.post('actas/enviar'), 403)
+        self.assertEqual(self.client.get('/dashboard').status_code, 200)
+        self.assertEqual(self.client.post('/api/upload').status_code, 403)
+        with self.client.session_transaction() as session:
+            csrf = session['csrf_token']
+        with patch('app.send_notification_email', return_value=True) as notify, \
+                patch('app.pdf_text', return_value='Anexo'), \
+                patch('app.get_allowed_user_map', return_value={TEACHER:dict(nombre='Docente',email=TEACHER)}):
+            result = self.client.post('/api/upload', headers={'X-CSRF-Token':csrf},
+                data={'file':(BytesIO(b'%PDF-test'),'Anexo.pdf'),
+                      'users': '[{"email":"docente@edumelilla.es"}]'})
+            self.assertEqual(result.status_code, 200)
+            notify.assert_called_once_with(TEACHER, 'Docente', 'Anexo.pdf')
 
     def test_signer(self):
         self.post('admin/request',TEACHER)
