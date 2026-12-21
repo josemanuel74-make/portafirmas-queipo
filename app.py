@@ -5,7 +5,7 @@ from signature_validation import validate_submission, Rejected
 from signer_identity import configured_account, IdentityError
 import fenicia_slots
 import fp_actas
-from incidents import CLIENT_ERRORS, incidents
+from incidents import AF_TYPES, client_details, incidents
 from participation import participation
 from access import authenticate
 import json
@@ -229,7 +229,7 @@ def index():
 
 @app.route('/inbox')
 def inbox():
-    return render_template('inbox.html')
+    return render_template('inbox.html', af_types=AF_TYPES)
 
 
 @app.route('/dashboard')
@@ -462,12 +462,15 @@ def autofirma_error(sig_id):
     if sig['status'] != 'PENDING':
         return '', 409
     # Nunca almacenar mensajes del dispositivo, certificados ni nombres de archivos.
-    data = request.get_json(silent=True)
-    if not isinstance(data, dict) or data.get('reason') not in ('autofirma', 'rubric', *CLIENT_ERRORS):
+    details = client_details(request.get_json(silent=True))
+    if not details:
         return '', 400
+    details['document_id'] = sig['document_id']
     if not fetch_one('''SELECT 1 FROM audit_logs WHERE target_id=? AND action='autofirma_error'
-                         AND created_at>=datetime('now','-10 seconds') LIMIT 1''', (sig_id,)):
-        record_failure(sig, data['reason'], 'autofirma_error')
+                         AND details_json=? AND created_at>=datetime('now','-10 seconds') LIMIT 1''',
+                     (sig_id, json.dumps(details, ensure_ascii=False))):
+        log_audit_event('autofirma_error', 'signer', sig['user_email'], 'signature', sig_id,
+                        status='FAILURE', details=details)
     return '', 204
 
 

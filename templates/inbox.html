@@ -403,7 +403,7 @@
         function classifyAutoFirma(type, message) {
             const error = String(type) + ' ' + String(message);
             if (/cancel/i.test(error)) return null;
-            if (/SAF_09/i.test(error)) return 'rubric';
+            if (/rubrica|rúbrica|signatureRubricImage/i.test(error) && /JPEG/i.test(error)) return 'rubric';
             if (/ApplicationNotFoundException/i.test(error)) return 'af_launch';
             if (/TimeoutException/i.test(error)) return 'af_timeout';
             if (/caduc|expir|revoc|not yet valid|CertificateException/i.test(error)) return 'af_certificate';
@@ -411,12 +411,18 @@
             return 'autofirma';
         }
 
-        function reportAutoFirma(sigId, reason) {
+        const afTypes = new Set({{ af_types | tojson }});
+
+        function reportAutoFirma(sigId, reason, phase, isBulk, type, message) {
             if (!reason) return;
+            // Solo enviar identificadores acotados, nunca el mensaje del equipo.
+            const code = (String(type) + ' ' + String(message)).match(/\bSAF_[0-9]{2,3}\b/i)?.[0].toUpperCase();
+            const exception = afTypes.has(type) ? type : undefined;
+            const mode = isBulk ? 'bulk' : 'single';
             fetch('/api/autofirma_error/' + encodeURIComponent(sigId), {
                 method: 'POST', keepalive: true,
                 headers: {'Content-Type':'application/json', 'X-CSRF-Token':csrfToken},
-                body: JSON.stringify({reason})
+                body: JSON.stringify({reason, code, exception, phase, mode})
             }).catch(() => {});
         }
 
@@ -428,6 +434,7 @@
             }
 
             return new Promise(async (resolve, reject) => {
+                let invoking = false;
                 try {
                     const resp = await fetch(`/api/prepare_signature/${sigId}?stamp=adjacent`);
                     const data = await resp.json();
@@ -437,6 +444,7 @@
                     }
 
                     if (typeof AutoScript !== 'undefined') {
+                        invoking = true;
                         AutoScript.sign(
                             data.pdf_base64,
                             "SHA256withRSA",
@@ -469,7 +477,7 @@
                                     btn.innerText = 'Firmar';
                                 }
                                 const reason = classifyAutoFirma(type, message);
-                                reportAutoFirma(sigId, reason);
+                                reportAutoFirma(sigId, reason, 'callback', isBulk, type, message);
                                 const help = {
                                     af_launch: 'Abre AutoFirma en tu ordenador y permite que el navegador la abra al volver a firmar.',
                                     af_timeout: 'AutoFirma no respondió a tiempo. Cierra sus ventanas y vuelve a abrir la bandeja.',
@@ -481,11 +489,16 @@
                             }
                         );
                     } else {
-                        reportAutoFirma(sigId, 'af_load');
+                        reportAutoFirma(sigId, 'af_load', 'load', isBulk);
                         reject(new Error('No se cargó AutoFirma. Recarga la bandeja y vuelve a intentarlo.'));
                     }
                 } catch (error) {
-                    if (error.message?.startsWith('No se pudo crear el sello JPEG')) reportAutoFirma(sigId, 'af_stamp');
+                    if (error?.message?.startsWith('No se pudo crear el sello JPEG')) {
+                        reportAutoFirma(sigId, 'af_stamp', 'stamp', isBulk);
+                    } else if (invoking) {
+                        reportAutoFirma(sigId, classifyAutoFirma(error?.name, error?.message),
+                                        'invoke', isBulk, error?.name, error?.message);
+                    }
                     if (btn) {
                         btn.disabled = false;
                         btn.innerText = 'Firmar';

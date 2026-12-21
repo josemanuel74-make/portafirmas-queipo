@@ -1,5 +1,6 @@
 """Incidencias por asignación activa. No se muestran documentos privados ni certificados."""
 import json
+import re
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -44,10 +45,83 @@ DETAILS = {
 }
 
 
+# Códigos de ProtocolInvocationLauncherErrorManager (clienteafirma).
+# Los códigos desconocidos se muestran sin inventar una causa.
+SAF_MESSAGES = {
+    'SAF_00': 'AutoFirma no pudo leer los datos.',
+    'SAF_02': 'Protocolo incompatible. Comprobar la versión de AutoFirma.',
+    'SAF_03': 'AutoFirma no aceptó los parámetros de la petición.',
+    'SAF_04': 'Operación no admitida.',
+    'SAF_05': 'No se pudo guardar el resultado.',
+    'SAF_06': 'Formato de firma no admitido.',
+    'SAF_08': 'No se pudo acceder al almacén de certificados.',
+    'SAF_09': 'AutoFirma no pudo generar la firma.',
+    'SAF_11': 'AutoFirma no pudo devolver el resultado.',
+    'SAF_13': 'Acceso local bloqueado.',
+    'SAF_14': 'Versión de AutoFirma obsoleta.',
+    'SAF_16': 'Fallo al recuperar los datos de la petición.',
+    'SAF_18': 'No se pudo leer el certificado.',
+    'SAF_19': 'No se encontraron certificados disponibles en el almacén.',
+    'SAF_25': 'No se pudieron cargar los datos.',
+    'SAF_27': 'Error al firmar el lote.',
+    'SAF_28': 'AutoFirma no reconoce el PDF como válido.',
+    'SAF_33': 'Contraseña del PDF incorrecta.',
+    'SAF_34': 'El PDF contiene una firma sin registrar.',
+    'SAF_35': 'El PDF está certificado.',
+    'SAF_39': 'AutoFirma detectó una firma no válida.',
+    'SAF_41': 'No se cumple la versión mínima de AutoFirma.',
+    'SAF_43': 'Error al colocar la firma visible.',
+    'SAF_45': 'No se pudo abrir la conexión local de AutoFirma.',
+    'SAF_46': 'Identificador de sesión no válido.',
+    'SAF_48': 'AutoFirma detectó un posible problema de integridad del PDF.',
+    'SAF_51': 'Tipo de clave incompatible.',
+    'SAF_52': 'El almacén de certificados está bloqueado.',
+}
+AF_TYPES = (
+    'java.lang.Exception', 'java.lang.IOException', 'java.io.IOException',
+    'java.lang.IllegalArgumentException', 'java.lang.InterruptedException',
+    'java.lang.NoSuchMethodException', 'java.lang.UnsupportedOperationException',
+    'java.util.concurrent.TimeoutException', 'java.security.cert.CertificateException',
+    'es.gob.afirma.standalone.ApplicationNotFoundException',
+    'TypeError', 'ReferenceError', 'SecurityError', 'NetworkError', 'Error',
+)
+
+
+def client_details(data):
+    if not isinstance(data, dict) or data.get('reason') not in ('autofirma', 'rubric', *CLIENT_ERRORS):
+        return None
+    details = {'reason': data['reason']}
+    for field in ('code', 'exception', 'mode', 'phase'):
+        value = data.get(field)
+        if value is None:
+            continue
+        if not isinstance(value, str):
+            return None
+        if field == 'code':
+            if not re.fullmatch(r'SAF_[0-9]{2,3}', value):
+                return None
+        elif value not in {'exception': AF_TYPES, 'mode': ('bulk','single'),
+                           'phase': ('invoke','callback','load','stamp')}[field]:
+            return None
+        details[field] = value
+    return details
+
+
+def client_summary(info):
+    details = client_details(info)
+    if not details:
+        return ''
+    labels = [details.get('code'), details.get('exception'),
+              {'bulk':'Lote','single':'Individual'}.get(details.get('mode')),
+              {'invoke':'Inicio de AutoFirma','callback':'Respuesta de AutoFirma',
+               'load':'Carga de AutoFirma','stamp':'Generación del sello'}.get(details.get('phase'))]
+    return ' · '.join(filter(None, labels))
+
+
 def incidents():
     rows = fetch_all("""
         SELECT s.id,s.user_name,s.user_email,s.status,s.signature_date,a.grupo,
-               l.created_at,l.details_json,
+               l.created_at,l.details_json,l.action,
                (SELECT count(*) FROM signatures p WHERE p.user_email=s.user_email
                 AND p.status='PENDING' AND p.document_id NOT LIKE 'prueba-%') pending
         FROM audit_logs l JOIN signatures s ON s.id=l.target_id AND s.user_email=l.actor_id
@@ -74,13 +148,20 @@ def incidents():
             info = {}
         reason = info.get('reason') if isinstance(info, dict) else None
         message = REASONS.get(reason) or Rejected.messages.get(reason, 'Revisar la firma en auditoría.')
+        summary = ''
+        if r['action'] == 'autofirma_error':
+            summary = client_summary(info)
+            if reason == 'autofirma':
+                message = SAF_MESSAGES.get(info.get('code'), 'AutoFirma comunicó un fallo sin causa específica.')
+            if reason == 'rubric' and not info.get('code'):
+                message = 'Fallo de firma registrado con la versión anterior. Sin detalle confirmado.'
         if reason == 'unavailable' and info.get('stage') in ('personal', 'autoridad'):
             code = info.get('diagnostic', '')
             detail = DETAILS.get(code) or ('HTTP ' + code[5:] if code.startswith('http_') and code[5:].isdigit() else 'Sin detalle')
             message = f"FNMT · {info['stage']} · {detail}"
         date = datetime.fromisoformat(r['created_at']).replace(tzinfo=timezone.utc)
         person['items'].append(dict(group=r['grupo'] or 'Documento individual',
-                                    time=date.astimezone(ZoneInfo('Europe/Madrid')).strftime('%d/%m/%Y %H:%M'),
+                                    time=date.astimezone(ZoneInfo('Europe/Madrid')).strftime('%d/%m/%Y %H:%M:%S'), summary=summary,
                                     message=message))
     return {state: [v for (_, status), v in people.items() if status == state]
             for state in ('PENDING', 'SIGNED')}

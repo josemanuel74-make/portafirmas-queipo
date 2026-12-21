@@ -15,6 +15,7 @@
             </div>
             {% for item in person['items'] %}
             <p class="section-intro"><strong>{{ item.group }}</strong> · {{ item.time }} · {{ item.message }}</p>
+            {% if item.summary %}<p class="audit-details">{{ item.summary }}</p>{% endif %}
             {% endfor %}
         </article>
         {% else %}<p>Sin incidencias en este apartado.</p>{% endfor %}
