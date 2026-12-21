@@ -71,13 +71,33 @@ def slot_for(boxes, name, director):
     return min(valid, key=lambda b:(not b['tutor'], b['page'], -b['y'], b['x']), default=None)
 
 
+def adjacent_stamp(boxes, primary):
+    """Una imagen PAdES solo puede ocupar una franja continua del mismo docente."""
+    if primary.get('director') or primary.get('signer') or primary.get('h') != 9 or not primary.get('name'):
+        return primary
+    matches = sorted((b for b in boxes if not b['director'] and b['name'] == primary['name']),
+                     key=lambda b: b['x'])
+    if len(matches) < 2 or primary not in matches:
+        return primary
+    start = matches[0]['x']
+    if any(b['page'] != primary['page'] or b['y'] != primary['y'] or b['h'] != 9
+           or b['x'] != start + i * 95 for i, b in enumerate(matches)):
+        return primary
+    end = matches[-1]['x'] + 86
+    if any(b not in matches and b['page'] == primary['page']
+           and b['x'] < end and b['x'] + 86 > start
+           and b['y'] < primary['y'] + 9 and b['y'] + b['h'] > primary['y'] for b in boxes):
+        return primary
+    return dict(primary, x=start, copies=len(matches))
+
+
 def params(box):
     x,y=box['x'],box['y']
     return '\n'.join([
         'signaturePage='+str(box['page']),
         'signaturePositionOnPageLowerLeftX='+str(x),
         'signaturePositionOnPageLowerLeftY='+str(y),
-        'signaturePositionOnPageUpperRightX='+str(x+86),
+        'signaturePositionOnPageUpperRightX='+str(x+86+95*(box.get('copies', 1)-1)),
         'signaturePositionOnPageUpperRightY='+str(y+box['h']),
         'signingReason=Firma de acta en Portafirmas Queipo',
         'layer2Text=', 'layer4Text=', ''

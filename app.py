@@ -514,6 +514,8 @@ def prepare_signature(sig_id):
             if not slot:
                 record_failure(sig, 'slot')
                 return error_response('No se ha identificado una casilla segura para tu nombre. Revisa el acta con Dirección.', 409)
+            if request.args.get('stamp') == 'adjacent':
+                slot = fenicia_slots.adjacent_stamp(boxes, slot)
             extra_params = fenicia_slots.params(slot)
         # Evitar índices XRef incompatibles con la validación de firmas sucesivas.
         if not doc['current_revision']:
@@ -547,7 +549,7 @@ def prepare_signature(sig_id):
         "status": "success",
         "pdf_base64": pdf_b64,
         "extra_params": extra_params,
-        "stamp": {"signer":slot.get("signer"), "director":slot["director"], "page":slot["page"], "height":slot["h"],
+        "stamp": {"copies":slot.get("copies", 1), "signer":slot.get("signer"), "director":slot["director"], "page":slot["page"], "height":slot["h"],
                   "when":datetime.now().strftime("%d/%m/%y  ·  %H:%M")} if slot else None,
         "base_revision": doc['current_revision'] or 0,
     })

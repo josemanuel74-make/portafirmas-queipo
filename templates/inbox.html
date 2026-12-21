@@ -346,22 +346,36 @@
 
         function stampImage(stamp) {
             const canvas = document.createElement('canvas');
-            const w = canvas.width = 860, h = canvas.height = stamp.height * 10;
+            const copies = stamp.copies || 1;
+            const w = 860, h = canvas.height = stamp.height * 10;
+            canvas.width = w + 950 * (copies - 1);
             const pen = canvas.getContext('2d');
             const ink = stamp.director ? '#006659' : '#125092';
-            pen.fillStyle = stamp.director ? '#e0f5ef' : '#e8f2fe';
-            pen.fillRect(0,0,w,h);
-            pen.fillStyle = ink;
-            pen.fillRect(0,0,350,h);
-            pen.strokeStyle = ink;
-            pen.lineWidth = 6;
-            pen.strokeRect(0,0,w,h);
-            pen.textAlign='center';
-            pen.textBaseline='middle';
-            pen.font='bold 53px Arial, sans-serif';
-            pen.fillText(stamp.signer || stamp.when,605,h/2+2,470);
-            pen.fillStyle='#fff';
-            pen.fillText(stamp.director?'DIRECCIÓN':'FIRMADO',175,h/2+2,315);
+            pen.fillStyle = '#fff';
+            pen.fillRect(0, 0, canvas.width, h);
+            for (let i = 0; i < copies; i++) {
+                pen.save();
+                pen.translate(i * 950, 0);
+                if (i > 0) {
+                    // Conservar la separación vertical entre las casillas de Fenicia.
+                    pen.fillStyle = '#000';
+                    pen.fillRect(-42, 0, 4, h);
+                }
+                pen.fillStyle = stamp.director ? '#e0f5ef' : '#e8f2fe';
+                pen.fillRect(0,0,w,h);
+                pen.fillStyle = ink;
+                pen.fillRect(0,0,350,h);
+                pen.strokeStyle = ink;
+                pen.lineWidth = 6;
+                pen.strokeRect(0,0,w,h);
+                pen.textAlign='center';
+                pen.textBaseline='middle';
+                pen.font='bold 53px Arial, sans-serif';
+                pen.fillText(stamp.signer || stamp.when,605,h/2+2,470);
+                pen.fillStyle='#fff';
+                pen.fillText(stamp.director?'DIRECCIÓN':'FIRMADO',175,h/2+2,315);
+                pen.restore();
+            }
             // Algunas versiones de AutoFirma exigen JPEG para signatureRubricImage.
             const jpeg = canvas.toDataURL('image/jpeg', 0.94);
             if (!jpeg.startsWith('data:image/jpeg;base64,/9j/')) {
@@ -415,7 +429,7 @@
 
             return new Promise(async (resolve, reject) => {
                 try {
-                    const resp = await fetch(`/api/prepare_signature/${sigId}`);
+                    const resp = await fetch(`/api/prepare_signature/${sigId}?stamp=adjacent`);
                     const data = await resp.json();
                     
                     if (data.status !== 'success') {
