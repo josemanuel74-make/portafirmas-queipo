@@ -1,7 +1,7 @@
 """Verificación local de firmas PAdES del personal. Solo se descargan CRL públicas."""
 from datetime import datetime, timezone
 from functools import lru_cache
-from http.client import HTTPConnection
+from http.client import HTTPConnection, IncompleteRead
 from io import BytesIO
 from pathlib import Path
 import re
@@ -84,17 +84,37 @@ def public_path(cert):
     raise Rejected('unavailable')
 
 
-def fetch_crl(path):
+def _download_crl(path, timeout):
     # Servidor fijo, sin redirecciones ni parámetros procedentes del navegador.
-    conn = HTTPConnection('www.cert.fnmt.es', timeout=6)
+    conn = HTTPConnection('www.cert.fnmt.es', timeout=timeout)
     try:
         conn.request('GET', path)
         response = conn.getresponse()
+        if response.status in (408, 429, 500, 502, 503, 504) and not response.getheader('Retry-After'):
+            raise ConnectionError('Servicio FNMT temporalmente no disponible')
         if response.status != 200:
             raise Rejected('unavailable')
-        return x509.load_der_x509_crl(response.read(16 * 1024 * 1024))
+        limit = 16 * 1024 * 1024
+        data = response.read(limit + 1)
+        if len(data) > limit:
+            raise Rejected('unavailable')
+        if not data or response.length:
+            raise IncompleteRead(data)
+        return x509.load_der_x509_crl(data)
     finally:
         conn.close()
+
+
+def fetch_crl(path):
+    # Repetir solo el GET público, nunca la firma ni el guardado del PDF.
+    for delay, timeout in ((0, 6), (0.5, 3), (1, 2)):
+        if delay:
+            time.sleep(delay)
+        try:
+            return _download_crl(path, timeout)
+        except (OSError, IncompleteRead):
+            continue
+    raise Rejected('unavailable')
 
 
 def current_crl(cert, issuer):
@@ -107,6 +127,7 @@ def current_crl(cert, issuer):
         if not (cached and deadline > time.monotonic() and
                 cached.last_update_utc <= now < cached.next_update_utc):
             cached = fetch_crl(path)
+            now = datetime.now(timezone.utc)
             if (cached.issuer != issuer.subject or not cached.is_signature_valid(issuer.public_key())
                     or not cached.next_update_utc or not cached.last_update_utc <= now < cached.next_update_utc):
                 raise Rejected('unavailable')

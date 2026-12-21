@@ -15,7 +15,12 @@ verifica el origen, actualiza los certificados y revisa ISSUERS en signature_val
 Se necesita Poppler y salida HTTP a www.cert.fnmt.es para descargar listas públicas firmadas.
 El servidor comprueba su firma y vigencia. Se almacenan en memoria un máximo de 15 minutos
 por proceso sin sobrepasar su fecha de actualización. No se envían documentos a la FNMT.
-Si falla la consulta sin una copia vigente en memoria, la solicitud sigue pendiente.
+Ante cortes de conexión, descargas incompletas o respuestas HTTP temporales
+(408, 429, 500, 502, 503 y 504), se realizan hasta tres intentos por lista,
+con pausas de 0,5 y 1 segundo. Los tiempos de espera de red son 6, 3 y 2 segundos.
+Si la FNMT indica Retry-After, se interrumpe la operación sin insistir.
+Si falta una lista válida, la firma queda pendiente. Los reintentos no vuelven
+a invocar AutoFirma ni repiten la escritura del documento.
 El aviso se muestra en la bandeja y el motivo se registra sin copiar el certificado en la auditoría.
 
 Ejecuta `python -m unittest test_access test_signatures test_identity` para las pruebas con datos temporales.

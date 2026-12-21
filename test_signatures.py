@@ -107,3 +107,69 @@ class EndpointTest(TestCase):
             db.execute("UPDATE documents SET current_revision=1 WHERE id='doc'")
         self.assertEqual(parameters(), standard)
         self.mail.assert_not_called()
+
+
+class CRLRetryTest(TestCase):
+    def setUp(self):
+        self.http = self.enterContext(patch.object(v, 'HTTPConnection'))
+        self.sleep = self.enterContext(patch.object(v.time, 'sleep'))
+        self.parse = self.enterContext(patch.object(v.x509, 'load_der_x509_crl'))
+        self.path = '/test/status.crl'
+
+    def response(self, status=200, remaining=0, retry_after=None):
+        response = Mock(status=status, length=remaining)
+        response.getheader.return_value = retry_after
+        response.read.return_value = b'crl'
+        return response
+
+    def test_recovers_with_new_connections(self):
+        connections = [Mock() for _ in range(3)]
+        self.http.side_effect = connections
+        connections[0].request.side_effect = TimeoutError
+        connections[1].getresponse.return_value = self.response(503)
+        connections[2].getresponse.return_value = self.response()
+        self.assertIs(v.fetch_crl(self.path), self.parse.return_value)
+        self.assertEqual([x.args[0] for x in self.sleep.call_args_list], [0.5, 1])
+        for conn in connections:
+            conn.request.assert_called_once_with('GET', self.path)
+            conn.close.assert_called_once()
+        self.parse.assert_called_once_with(b'crl')
+
+    def test_incomplete_download_retried(self):
+        self.http.return_value.getresponse.side_effect = [self.response(remaining=3), self.response()]
+        v.fetch_crl(self.path)
+        self.sleep.assert_called_once_with(0.5)
+        self.parse.assert_called_once()
+
+    def test_offline_stops_after_three(self):
+        self.http.return_value.request.side_effect = ConnectionResetError
+        with self.assertRaises(v.Rejected) as error:
+            v.fetch_crl(self.path)
+        self.assertEqual(error.exception.reason, 'unavailable')
+        self.assertEqual(self.http.call_count, 3)
+        self.assertEqual(self.sleep.call_count, 2)
+        self.parse.assert_not_called()
+
+    def test_no_retry_on_permanent_error_or_retry_after(self):
+        for response in (self.response(404), self.response(302), self.response(429, retry_after='60')):
+            self.http.return_value.getresponse.return_value = response
+            with self.assertRaises(v.Rejected):
+                v.fetch_crl(self.path)
+        self.sleep.assert_not_called()
+        self.parse.assert_not_called()
+
+    def test_revoked_after_recovery_stays_blocked(self):
+        now = datetime.now(timezone.utc)
+        ca = v.authority('AC_FNMT_Usuarios')
+        self.http.return_value.getresponse.side_effect = [self.response(502), self.response()]
+        crl = self.parse.return_value
+        crl.issuer = ca.subject
+        crl.last_update_utc = now - timedelta(minutes=5)
+        crl.next_update_utc = now + timedelta(minutes=5)
+        crl.is_signature_valid.return_value = True
+        crl.get_revoked_certificate_by_serial_number.return_value = Mock()
+        with patch.object(v, 'public_path', return_value=self.path), patch.dict(v._cache, clear=True):
+            with self.assertRaises(v.Rejected) as error:
+                v.current_crl(Mock(serial_number=17), ca)
+        self.assertEqual(error.exception.reason, 'revoked')
+        self.assertEqual(self.http.call_count, 2)
