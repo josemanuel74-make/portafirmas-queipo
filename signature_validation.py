@@ -30,7 +30,7 @@ class Rejected(Exception):
         'expired': 'El certificado ha caducado. Renuévalo o selecciona otro vigente.',
         'future': 'El certificado todavía no está vigente. Comprueba su fecha de inicio o elige otro.',
         'revoked': 'El certificado está revocado. Selecciona otro vigente o solicita uno nuevo a la FNMT.',
-        'issuer': 'El emisor elegido no está admitido. Vuelve a firmar y elige tu certificado personal FNMT de Ciudadano o Sector Público. Si ya lo elegiste, comunica a Dirección solo el nombre del emisor.',
+        'issuer': 'Emisor no admitido. En el ordenador pulsa «Elegir certificado FNMT y firmar» y selecciona tu certificado personal de Ciudadano o Sector Público. Si no aparece, comunica a Dirección solo el nombre del emisor.',
         'usage': 'El certificado elegido no permite esta firma. Selecciona un certificado personal de firma.',
         'unavailable': 'No podemos comprobar ahora el estado del certificado con la FNMT. Inténtalo más tarde. Si persiste, avisa a Dirección.',
         'trust': 'No se ha podido validar la cadena del certificado. Compruébalo con la FNMT o consulta con Dirección.',
@@ -61,6 +61,30 @@ def authority(name):
     return x509.load_pem_x509_certificate((BASE / (name + '.pem')).read_bytes())
 
 
+# Etiquetas de diagnóstico, sin valor de confianza. Nunca registrar el DN recibido.
+ISSUER_LABELS = {
+    'issuer_dnie': 'DNIe',
+    'issuer_fnmt': 'FNMT-RCM (fuera de los perfiles admitidos)',
+    'issuer_accv': 'ACCV',
+    'issuer_camerfirma': 'Camerfirma',
+    'issuer_firmaprofesional': 'Firmaprofesional',
+    'issuer_izenpe': 'Izenpe',
+    'issuer_other': 'Sin identificar',
+}
+
+
+def issuer_hint(name):
+    fields = [attr.value.casefold() for attr in name
+              if attr.oid in (x509.NameOID.COMMON_NAME, x509.NameOID.ORGANIZATION_NAME)
+              and isinstance(attr.value, str)]
+    for brand, code in (('dnie', 'issuer_dnie'), ('fnmt', 'issuer_fnmt'),
+                        ('accv', 'issuer_accv'), ('camerfirma', 'issuer_camerfirma'),
+                        ('firmaprofesional', 'issuer_firmaprofesional'), ('izenpe', 'issuer_izenpe')):
+        if any(brand in field for field in fields):
+            return code
+    return 'issuer_other'
+
+
 def issuer_for(leaf):
     for ca, root in ISSUERS:
         issuer = authority(ca)
@@ -70,7 +94,7 @@ def issuer_for(leaf):
             except Exception:
                 raise Rejected('trust') from None
             return issuer, authority(root)
-    raise Rejected('issuer')
+    raise Rejected('issuer', issuer_hint(leaf.issuer))
 
 
 # Perfiles publicados por FNMT. Cada partición procede del certificado firmado.

@@ -83,3 +83,26 @@ class RefreshTest(TestCase):
         with self.assertRaises(v.Rejected) as err:
             v.current_crl(self.leaf,self.ca)
         self.assertEqual(err.exception.reason, 'revoked')
+
+
+class IssuerTest(TestCase):
+    def test_only_fixed_labels_and_no_new_trust(self):
+        for text, expected in [('AC DNIE 006', 'issuer_dnie'), ('AC FNMT Otros','issuer_fnmt'),
+                               ('ACCVCA-120','issuer_accv'),('Persona privada 12345', 'issuer_other')]:
+            name = v.x509.Name([v.x509.NameAttribute(v.x509.NameOID.COMMON_NAME, text)])
+            with self.assertRaises(v.Rejected) as rejected:
+                v.issuer_for(Mock(issuer=name))
+            self.assertEqual(rejected.exception.reason,'issuer')
+            self.assertEqual(rejected.exception.diagnostic,expected)
+            self.assertNotIn(text,str(rejected.exception))
+
+    def test_official_issuers_unchanged(self):
+        for name,root in v.ISSUERS:
+            ca = v.authority(name)
+            leaf = Mock(issuer=ca.subject)
+            self.assertEqual(v.issuer_for(leaf),(ca,v.authority(root)))
+            leaf.verify_directly_issued_by.assert_called_once_with(ca)
+            leaf.verify_directly_issued_by.side_effect=ValueError()
+            with self.assertRaises(v.Rejected) as rejected:
+                v.issuer_for(leaf)
+            self.assertEqual(rejected.exception.reason,'trust')

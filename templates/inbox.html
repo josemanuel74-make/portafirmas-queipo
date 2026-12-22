@@ -83,7 +83,7 @@
                 <p>Cierra AutoFirma, marca esta opción y pulsa «Firmar» en un solo documento. Se abrirá una conexión nueva y podrás elegir tu certificado de nuevo.</p>
                 <label><input id="simple-sign" type="checkbox" autocomplete="off" style="width:auto"> Usar modo compatible para la firma individual</label>
                 <p>En las actas con una sola casilla ordinaria se usará un sello de texto en esa misma casilla. «Firmar Todos» mantiene el formato habitual.</p>
-                <label style="display:block"><input id="choose-first" type="checkbox" autocomplete="off" style="width:auto"> Elegir el certificado antes de cargar el PDF al pulsar «Firmar»</label>
+                <label style="display:block"><input id="choose-first" type="checkbox" autocomplete="off" style="width:auto"> Buscar certificados FNMT vigentes antes de cargar el PDF al pulsar «Firmar»</label>
                 <p>En un ordenador, elige tu certificado personal FNMT de Ciudadano o Sector Público. Si AutoFirma no abre, comprueba que esté instalada y permite al navegador abrirla. <a href="https://firmaelectronica.gob.es/descargas" target="_blank" rel="noopener noreferrer">Descargar AutoFirma</a></p>
             </details>
             <div id="inbox-feedback" role="alert" class="feedback" style="display: none;"></div>
@@ -95,7 +95,7 @@
                 <strong id="failed-name" style="overflow-wrap:anywhere"></strong>
                 <p>Las firmas guardadas se conservan. Si continúas con los demás, este documento quedará pendiente.</p>
                 <div style="display:flex;flex-wrap:wrap;gap:.6rem;margin-top:.7rem">
-                    <button class="btn-sign" id="choose-retry" hidden>Elegir certificado y firmar este documento</button>
+                    <button class="btn-sign" id="choose-retry" hidden>Elegir certificado FNMT y firmar</button>
                     <button class="btn-sign" id="retry-one">Reintentar este documento</button>
                     <button class="btn-sign" style="background:#2452ae" id="sign-rest"></button>
                     <button class="btn-sign" style="background:#475569" onclick="loadInbox()">Actualizar bandeja</button>
@@ -576,7 +576,7 @@
                         af_store:'AutoFirma no pudo acceder a los certificados. Comprueba el almacén de certificados del equipo.'
                     };
                     const code = autoCode(type, message);
-                    const text = reason ? (help[reason] || 'No se pudo elegir el certificado. Comprueba que tu certificado FNMT aparece en AutoFirma.') : 'Selección cancelada.';
+                    const text = reason ? (help[reason] || 'No se pudo elegir un certificado FNMT vigente. Comprueba si tienes instalado el de Ciudadano o Sector Público en este equipo. Si persiste, comunica a Dirección solo el nombre del emisor.') : 'Selección cancelada.';
                     reject(Object.assign(new Error((code ? code + ' · ' : '') + text), {cancelled:!reason}));
                 }
                 try {
@@ -585,7 +585,8 @@
                     AutoScript.setStickySignatory(true);
                     AutoScript.setStickySignatory(false);
                     AutoScript.setStickySignatory(true);
-                    AutoScript.selectCertificate('', cert => {
+                    // Solo orienta el selector. El servidor valida emisor, titular, firma y revocación.
+                    AutoScript.selectCertificate('filter=issuer.rfc2254:(O=FNMT-RCM);nonexpired:true\nmandatoryCertSelection=true\n', cert => {
                         if (done) return;
                         if (!cert) return fail('java.lang.Exception', '');
                         done = true;
@@ -624,7 +625,7 @@
                 function failed(type, message, phase) {
                     const reason = classifyAutoFirma(type, message);
                     const help = {
-                        af_interrupted:'Se interrumpió la conexión. Cierra AutoFirma y pulsa «Elegir certificado y firmar este documento».',
+                        af_interrupted:'Se interrumpió la conexión. Cierra AutoFirma y pulsa «Elegir certificado FNMT y firmar».',
                         af_memory:'Cierra AutoFirma y otras aplicaciones antes de volver a firmar.',
                         af_store:'Comprueba que AutoFirma puede acceder a tu certificado y su clave privada.',
                         af_response:'AutoFirma devolvió una respuesta ilegible. Cierra AutoFirma y vuelve a abrir la bandeja.',
@@ -644,7 +645,7 @@
                         SAF_52:'El almacén de certificados está bloqueado. Desbloquéalo antes de volver a firmar.'
                     };
                     const error = new Error(tips[code] ? code + ' · ' + tips[code] :
-                        help[reason] || (reason === 'autofirma' && !code ? (selected ? 'El certificado se seleccionó, pero AutoFirma no pudo firmar el PDF. Avisa a Dirección.' : 'AutoFirma no pudo firmar. Cierra AutoFirma y prueba «Elegir certificado y firmar este documento».') : message || 'Firma interrumpida.'));
+                        help[reason] || (reason === 'autofirma' && !code ? (selected ? 'El certificado se seleccionó, pero AutoFirma no pudo firmar el PDF. Avisa a Dirección.' : 'AutoFirma no pudo firmar. Cierra AutoFirma y prueba «Elegir certificado FNMT y firmar».') : message || 'Firma interrumpida.'));
                     error.cancelled = !reason;
                     finish(error, reason, selected ? 'after_select' : phase, type, message);
                 }

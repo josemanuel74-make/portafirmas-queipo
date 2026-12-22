@@ -72,3 +72,8 @@ await assert.rejects(ctx.runSignature('a',false,true));
 assert.equal(reports.at(-1).phase,'after_select');
 assert.equal(steps.at(-1),false);
 assert.ok(!JSON.stringify(reports).includes('private'));
+let selectorOptions;
+api.selectCertificate=(options,ok)=>{selectorOptions=options;ok('private')};
+await ctx.chooseCertificate('a',false);
+assert.match(selectorOptions,/^filter=issuer\.rfc2254:\(O=FNMT-RCM\);nonexpired:true$/m);
+assert.match(selectorOptions,/^mandatoryCertSelection=true$/m);

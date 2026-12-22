@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from db import fetch_all
-from signature_validation import Rejected
+from signature_validation import Rejected, ISSUER_LABELS
 
 CLIENT_ERRORS = {
     'af_interrupted': 'Se interrumpió AutoFirma. Cerrar la aplicación y volver a elegir el certificado.',
@@ -168,6 +168,8 @@ def incidents():
                 message = SAF_MESSAGES.get(info.get('code'), 'AutoFirma comunicó un fallo sin causa específica.')
             if reason == 'rubric' and not info.get('code'):
                 message = 'Fallo de firma registrado con la versión anterior. Sin detalle confirmado.'
+        if reason == 'issuer' and info.get('diagnostic') in ISSUER_LABELS:
+            summary = 'Emisor declarado (sin verificar) · ' + ISSUER_LABELS[info['diagnostic']]
         if reason == 'unavailable' and info.get('stage') in ('personal', 'autoridad'):
             code = info.get('diagnostic', '')
             detail = DETAILS.get(code) or ('HTTP ' + code[5:] if code.startswith('http_') and code[5:].isdigit() else 'Sin detalle')
