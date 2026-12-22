@@ -78,6 +78,12 @@
             <p style="font-size:.9rem;margin-bottom:1rem">Usa tu propio certificado FNMT de Ciudadano o Sector Público. Portafirmas comprobará los datos del titular antes de guardar la firma.
                 <a href="https://www.sede.fnmt.gob.es/certificados/persona-fisica/verificar-estado" target="_blank" rel="noopener noreferrer">Comprobar mi certificado en la FNMT</a>
             </p>
+            <details style="margin-bottom:1rem">
+                <summary style="cursor:pointer;color:#174e94">¿Falla AutoFirma?</summary>
+                <p>Cierra AutoFirma, marca esta opción y pulsa «Firmar» en un solo documento. Se abrirá una conexión nueva y podrás elegir tu certificado de nuevo.</p>
+                <label><input id="simple-sign" type="checkbox" autocomplete="off" style="width:auto"> Usar modo compatible para la firma individual</label>
+                <p>En las actas con una sola casilla ordinaria se usará un sello de texto en esa misma casilla. «Firmar Todos» mantiene el formato habitual.</p>
+            </details>
             <div id="inbox-feedback" role="alert" class="feedback" style="display: none;"></div>
             <div id="conflict-actions" style="display: none; margin-top: 0.75rem; margin-bottom: 1rem; gap: 0.75rem; align-items: center;">
                 <button id="btn-open-latest" class="btn-primary" style="margin: 0; width: auto; padding: 0.55rem 1rem;">Abrir versión actual</button>
@@ -235,6 +241,7 @@
             pendingSigs = [];
             pendingSigMap = {};
             excluded.clear();
+            document.getElementById("simple-sign").checked = false;
             document.getElementById('inbox-list').replaceChildren();
             document.getElementById('signed-links').replaceChildren();
             clearInboxFeedback();
@@ -472,6 +479,23 @@
             } finally { signing = false; }
         }
 
+        function signatureParams(data, compatible) {
+            const stamp = data.stamp;
+            const params = data.extra_params;
+            if (!stamp) return params;
+            if (compatible && stamp.copies === 1 && !stamp.signer && !stamp.director &&
+                stamp.height >= 9 && /^layer2Text=$/m.test(params)) {
+                const date = stamp.when.match(/^(\d{2}\/\d{2}\/\d{2})\s*·\s*(\d{2}:\d{2})$/);
+                if (date) return params.replace(/^layer2Text=$/m,
+                    'layer2Text=FIRMADO ' + date[1] + ' ' + date[2] + '\nlayer2FontFamily=1\nlayer2FontSize=5');
+            }
+            return params + 'signatureRubricImage=' + stampImage(stamp) + '\n';
+        }
+
+        function autoCode(type, message) {
+            return (String(type) + ' ' + String(message)).match(/\bSAF_[0-9]{2,3}(?![0-9])/i)?.[0].toUpperCase();
+        }
+
         function classifyAutoFirma(type, message) {
             const error = String(type) + ' ' + String(message);
             if (/cancel/i.test(error)) return null;
@@ -480,17 +504,23 @@
             if (/TimeoutException/i.test(error)) return 'af_timeout';
             if (/caduc|expir|revoc|not yet valid|CertificateException/i.test(error)) return 'af_certificate';
             if (/IOException/i.test(error)) return 'af_io';
+            if (/OutOfMemoryError|memoria disponible/i.test(error)) return 'af_memory';
+            if (/respuesta no v[aá]lida|procesar los datos/i.test(error)) return 'af_response';
+            if (/almac[eé]n de certificados|keystore|clave privada|private key/i.test(error)) return 'af_store';
+            if (/conexi[oó]n|websocket|socketexception/i.test(error)) return 'af_io';
+            if (type === 'java.lang.Exception' && !autoCode(type,message) &&
+                (!message || /^error desconocido\.?$/i.test(String(message).trim()))) return 'af_unknown';
             return 'autofirma';
         }
 
         const afTypes = new Set({{ af_types | tojson }});
 
-        function reportAutoFirma(sigId, reason, phase, isBulk, type, message) {
+        function reportAutoFirma(sigId, reason, phase, isBulk, type, message, compatible = false) {
             if (!reason) return;
             // Solo enviar identificadores acotados, nunca el mensaje del equipo.
-            const code = (String(type) + ' ' + String(message)).match(/\bSAF_[0-9]{2,3}\b/i)?.[0].toUpperCase();
+            const code = autoCode(type, message);
             const exception = afTypes.has(type) ? type : undefined;
-            const mode = isBulk ? 'bulk' : 'single';
+            const mode = isBulk ? 'bulk' : compatible ? 'compatible' : 'single';
             fetch('/api/autofirma_error/' + encodeURIComponent(sigId), {
                 method: 'POST', keepalive: true,
                 headers: {'Content-Type':'application/json', 'X-CSRF-Token':csrfToken},
@@ -514,6 +544,7 @@
         }
 
         function autoSign(id, data, bulk) {
+            const compatible = !bulk && document.getElementById('simple-sign').checked;
             return new Promise((resolve, reject) => {
                 let settled = false;
                 let timer;
@@ -521,7 +552,7 @@
                     if (settled) return;
                     settled = true;
                     clearTimeout(timer);
-                    reportAutoFirma(id, reason, phase, bulk, type, message);
+                    reportAutoFirma(id, reason, phase, bulk, type, message, compatible);
                     reject(error);
                 }
                 if (typeof window.AutoScript?.sign !== 'function') {
@@ -530,7 +561,7 @@
                 }
                 let params = data.extra_params;
                 try {
-                    if (data.stamp) params += 'signatureRubricImage=' + stampImage(data.stamp) + '\n';
+                    params = signatureParams(data, compatible);
                 } catch {
                     finish(new Error('No se pudo crear el sello. Prueba otro navegador.'), 'af_stamp', 'stamp');
                     return;
@@ -540,12 +571,17 @@
                 function failed(type, message, phase) {
                     const reason = classifyAutoFirma(type, message);
                     const help = {
+                        af_memory:'Cierra AutoFirma y otras aplicaciones antes de volver a firmar.',
+                        af_store:'Comprueba que AutoFirma puede acceder a tu certificado y su clave privada.',
+                        af_response:'AutoFirma devolvió una respuesta ilegible. Cierra AutoFirma y vuelve a abrir la bandeja.',
+                        af_unknown: compatible ? 'AutoFirma sigue sin indicar la causa. Prueba otro documento y avisa a Dirección.' :
+                            'AutoFirma no indicó la causa. Abre «¿Falla AutoFirma?» y activa el modo compatible para firmar este documento.',
                         af_launch:'Abre AutoFirma y permite que el navegador la abra al volver a firmar.',
                         af_timeout:'AutoFirma no respondió a tiempo. Cierra sus ventanas y vuelve a intentarlo.',
                         af_certificate:'Comprueba la vigencia del certificado elegido en AutoFirma.',
                         af_io:'Comprueba la conexión y abre AutoFirma de nuevo.'
                     };
-                    const code = String(message).match(/\bSAF_[0-9]{2,3}\b/i)?.[0].toUpperCase();
+                    const code = autoCode(type, message);
                     const tips = {
                         SAF_08:'Abre AutoFirma y comprueba el acceso al almacén de certificados.',
                         SAF_14:'Actualiza AutoFirma antes de volver a firmar.',
@@ -559,6 +595,11 @@
                     finish(error, reason, phase, type, message);
                 }
                 try {
+                    if (compatible) {
+                        AutoScript.cargarAppAfirma();
+                        AutoScript.setServlets(window.location.origin + '/storage', window.location.origin + '/retriever');
+                        AutoScript.setStickySignatory?.(false);
+                    }
                     AutoScript.sign(data.pdf_base64, 'SHA256withRSA', 'PAdES', params, signed => {
                         if (settled) return;
                         settled = true;

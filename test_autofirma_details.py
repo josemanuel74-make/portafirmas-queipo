@@ -41,3 +41,10 @@ class DiagnosticTest(TestCase):
         for key in ('reason','exception','mode','code','phase'):
             for value in ('private@example.invalid',{},42):
                 self.assertIsNone(client_details({'reason':'autofirma',key:value}))
+
+    def test_compatible(self):
+        from incidents import client_summary
+        for reason in ('af_unknown','af_store','af_memory','af_response'):
+            info = client_details(dict(reason=reason,mode='compatible',phase='callback',message='secret'))
+            self.assertIn('Individual compatible',client_summary(info))
+            self.assertNotIn('secret',str(info))
