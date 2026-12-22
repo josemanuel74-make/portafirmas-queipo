@@ -8,6 +8,7 @@ from db import fetch_all
 from signature_validation import Rejected
 
 CLIENT_ERRORS = {
+    'af_interrupted': 'Se interrumpió AutoFirma. Cerrar la aplicación y volver a elegir el certificado.',
     'af_memory': 'AutoFirma se quedó sin memoria. Cerrar otras aplicaciones y reintentar.',
     'af_response': 'AutoFirma no pudo procesar la respuesta. Reiniciar AutoFirma.',
     'af_store': 'Revisar el acceso al almacén de certificados y a la clave privada.',
@@ -112,7 +113,7 @@ def client_details(data):
             if not re.fullmatch(r'SAF_[0-9]{2,3}', value):
                 return None
         elif value not in {'exception': AF_TYPES, 'mode': ('bulk','single','compatible'),
-                           'phase': ('invoke','callback','load','stamp','prepare','save')}[field]:
+                           'phase': ('select','after_select','invoke','callback','load','stamp','prepare','save')}[field]:
             return None
         details[field] = value
     return details
@@ -124,7 +125,8 @@ def client_summary(info):
         return ''
     labels = [details.get('code'), details.get('exception'),
               {'bulk':'Lote','single':'Individual','compatible':'Individual compatible'}.get(details.get('mode')),
-              {'prepare':'Preparación del PDF','save':'Guardado del PDF','invoke':'Inicio de AutoFirma','callback':'Respuesta de AutoFirma',
+              {'select':'Selección del certificado','after_select':'Firma tras elegir certificado',
+               'prepare':'Preparación del PDF','save':'Guardado del PDF','invoke':'Inicio de AutoFirma','callback':'Respuesta de AutoFirma',
                'load':'Carga de AutoFirma','stamp':'Generación del sello'}.get(details.get('phase'))]
     return ' · '.join(filter(None, labels))
 

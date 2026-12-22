@@ -48,3 +48,11 @@ class DiagnosticTest(TestCase):
             info = client_details(dict(reason=reason,mode='compatible',phase='callback',message='secret'))
             self.assertIn('Individual compatible',client_summary(info))
             self.assertNotIn('secret',str(info))
+
+    def test_selection_phases(self):
+        from incidents import client_summary
+        for phase in ('select', 'after_select'):
+            info = client_details(dict(reason='af_interrupted', phase=phase, certificate='secret'))
+            self.assertIn('certificado',client_summary(info))
+            self.assertNotIn('secret',str(info))
+        self.assertIsNone(client_details(dict(reason='autofirma',phase='secret')))

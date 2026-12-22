@@ -83,6 +83,8 @@
                 <p>Cierra AutoFirma, marca esta opción y pulsa «Firmar» en un solo documento. Se abrirá una conexión nueva y podrás elegir tu certificado de nuevo.</p>
                 <label><input id="simple-sign" type="checkbox" autocomplete="off" style="width:auto"> Usar modo compatible para la firma individual</label>
                 <p>En las actas con una sola casilla ordinaria se usará un sello de texto en esa misma casilla. «Firmar Todos» mantiene el formato habitual.</p>
+                <label style="display:block"><input id="choose-first" type="checkbox" autocomplete="off" style="width:auto"> Elegir el certificado antes de cargar el PDF al pulsar «Firmar»</label>
+                <p>En un ordenador, elige tu certificado personal FNMT de Ciudadano o Sector Público. Si AutoFirma no abre, comprueba que esté instalada y permite al navegador abrirla. <a href="https://firmaelectronica.gob.es/descargas" target="_blank" rel="noopener noreferrer">Descargar AutoFirma</a></p>
             </details>
             <div id="inbox-feedback" role="alert" class="feedback" style="display: none;"></div>
             <div id="conflict-actions" style="display: none; margin-top: 0.75rem; margin-bottom: 1rem; gap: 0.75rem; align-items: center;">
@@ -93,6 +95,7 @@
                 <strong id="failed-name" style="overflow-wrap:anywhere"></strong>
                 <p>Las firmas guardadas se conservan. Si continúas con los demás, este documento quedará pendiente.</p>
                 <div style="display:flex;flex-wrap:wrap;gap:.6rem;margin-top:.7rem">
+                    <button class="btn-sign" id="choose-retry" hidden>Elegir certificado y firmar este documento</button>
                     <button class="btn-sign" id="retry-one">Reintentar este documento</button>
                     <button class="btn-sign" style="background:#2452ae" id="sign-rest"></button>
                     <button class="btn-sign" style="background:#475569" onclick="loadInbox()">Actualizar bandeja</button>
@@ -241,6 +244,7 @@
             pendingSigs = [];
             pendingSigMap = {};
             excluded.clear();
+            document.getElementById("choose-first").checked = false;
             document.getElementById("simple-sign").checked = false;
             document.getElementById('inbox-list').replaceChildren();
             document.getElementById('signed-links').replaceChildren();
@@ -336,6 +340,7 @@
                 document.getElementById('failed-name').textContent = 'Pendientes sin actualizar';
                 document.getElementById('sign-rest').hidden = true;
                 document.getElementById('retry-one').hidden = true;
+                document.getElementById('choose-retry').hidden = true;
                 return false;
             }
             setLoginFeedback('No se pudo cargar tu bandeja de firmas.');
@@ -371,6 +376,9 @@
             const retry = document.getElementById('retry-one');
             retry.hidden = !!err.unknown || !!err.conflict;
             retry.onclick = () => signDoc(sigId);
+            const choose = document.getElementById('choose-retry');
+            choose.hidden = retry.hidden || !canChooseFirst();
+            choose.onclick = () => signDoc(sigId, true);
             const rest = document.getElementById('sign-rest');
             const count = pendingSigs.filter(d => !excluded.has(d.sig_id)).length;
             rest.hidden = !count || !!err.unknown;
@@ -466,12 +474,12 @@
             return jpeg.split(',')[1];
         }
 
-        async function signDoc(sigId) {
+        async function signDoc(sigId, choose = false) {
             if (signing || !pendingSigMap[sigId]) return;
             clearInboxFeedback();
             signing = true;
             try {
-                await runSignature(sigId, false);
+                await runSignature(sigId, false, choose || document.getElementById('choose-first').checked);
                 excluded.delete(sigId);
                 if (await loadInbox()) setInboxFeedback('Documento firmado con éxito.', 'success');
             } catch (e) {
@@ -503,6 +511,7 @@
             if (/ApplicationNotFoundException/i.test(error)) return 'af_launch';
             if (/TimeoutException/i.test(error)) return 'af_timeout';
             if (/caduc|expir|revoc|not yet valid|CertificateException/i.test(error)) return 'af_certificate';
+            if (/InterruptedException/i.test(error)) return 'af_interrupted';
             if (/IOException/i.test(error)) return 'af_io';
             if (/OutOfMemoryError|memoria disponible/i.test(error)) return 'af_memory';
             if (/respuesta no v[aá]lida|procesar los datos/i.test(error)) return 'af_response';
@@ -543,7 +552,51 @@
             } finally { clearTimeout(timer); }
         }
 
-        function autoSign(id, data, bulk) {
+        function canChooseFirst() {
+            const api = window.AutoScript;
+            return typeof api?.selectCertificate === 'function' && typeof api.setStickySignatory === 'function'
+                && !api.isAndroid?.() && !api.isIOS?.();
+        }
+
+        function chooseCertificate(id, compatible) {
+            // Desde el clic del usuario, antes de esperar al servidor. No guardar el certificado.
+            return new Promise((resolve, reject) => {
+                let done = false;
+                const timer = setTimeout(() => fail('TimeoutException', ''), 120000);
+                function fail(type, message) {
+                    if (done) return;
+                    done = true;
+                    clearTimeout(timer);
+                    const reason = classifyAutoFirma(type, message);
+                    reportAutoFirma(id, reason, 'select', false, type, message, compatible);
+                    const help = {
+                        af_launch:'El navegador no pudo abrir AutoFirma. Comprueba la instalación y permite su apertura.',
+                        af_timeout:'AutoFirma no respondió. Cierra las ventanas de firma y comprueba que puedes abrir la aplicación.',
+                        af_io:'No se pudo conectar con AutoFirma. Cierra la aplicación y prueba de nuevo desde el ordenador.',
+                        af_store:'AutoFirma no pudo acceder a los certificados. Comprueba el almacén de certificados del equipo.'
+                    };
+                    const code = autoCode(type, message);
+                    const text = reason ? (help[reason] || 'No se pudo elegir el certificado. Comprueba que tu certificado FNMT aparece en AutoFirma.') : 'Selección cancelada.';
+                    reject(Object.assign(new Error((code ? code + ' · ' : '') + text), {cancelled:!reason}));
+                }
+                try {
+                    AutoScript.cargarAppAfirma();
+                    AutoScript.setServlets(window.location.origin + '/storage', window.location.origin + '/retriever');
+                    AutoScript.setStickySignatory(true);
+                    AutoScript.setStickySignatory(false);
+                    AutoScript.setStickySignatory(true);
+                    AutoScript.selectCertificate('', cert => {
+                        if (done) return;
+                        if (!cert) return fail('java.lang.Exception', '');
+                        done = true;
+                        clearTimeout(timer);
+                        resolve();
+                    }, fail);
+                } catch (e) { fail(e?.name, e?.message); }
+            });
+        }
+
+        function autoSign(id, data, bulk, selected = false) {
             const compatible = !bulk && document.getElementById('simple-sign').checked;
             return new Promise((resolve, reject) => {
                 let settled = false;
@@ -571,6 +624,7 @@
                 function failed(type, message, phase) {
                     const reason = classifyAutoFirma(type, message);
                     const help = {
+                        af_interrupted:'Se interrumpió la conexión. Cierra AutoFirma y pulsa «Elegir certificado y firmar este documento».',
                         af_memory:'Cierra AutoFirma y otras aplicaciones antes de volver a firmar.',
                         af_store:'Comprueba que AutoFirma puede acceder a tu certificado y su clave privada.',
                         af_response:'AutoFirma devolvió una respuesta ilegible. Cierra AutoFirma y vuelve a abrir la bandeja.',
@@ -590,12 +644,12 @@
                         SAF_52:'El almacén de certificados está bloqueado. Desbloquéalo antes de volver a firmar.'
                     };
                     const error = new Error(tips[code] ? code + ' · ' + tips[code] :
-                        help[reason] || message || 'Firma interrumpida.');
+                        help[reason] || (reason === 'autofirma' && !code ? (selected ? 'El certificado se seleccionó, pero AutoFirma no pudo firmar el PDF. Avisa a Dirección.' : 'AutoFirma no pudo firmar. Cierra AutoFirma y prueba «Elegir certificado y firmar este documento».') : message || 'Firma interrumpida.'));
                     error.cancelled = !reason;
-                    finish(error, reason, phase, type, message);
+                    finish(error, reason, selected ? 'after_select' : phase, type, message);
                 }
                 try {
-                    if (compatible) {
+                    if (compatible && !selected) {
                         AutoScript.cargarAppAfirma();
                         AutoScript.setServlets(window.location.origin + '/storage', window.location.origin + '/retriever');
                         AutoScript.setStickySignatory?.(false);
@@ -637,11 +691,18 @@
             }
         }
 
-        async function runSignature(id, bulk) {
+        async function runSignature(id, bulk, choose = false) {
             const btn = document.getElementById('btn-sign-' + id);
             const doc = pendingSigMap[id];
             if (btn) { btn.disabled = true; btn.textContent = 'Preparando…'; }
             try {
+                if (choose) {
+                    if (!canChooseFirst()) throw new Error('Esta opción requiere AutoFirma en un ordenador. Desmarca la selección previa para volver al modo habitual.');
+                    if (btn) btn.textContent = 'Elige el certificado…';
+                    await chooseCertificate(id, document.getElementById('simple-sign').checked);
+                    if (pendingSigMap[id] !== doc) throw new Error('La bandeja ha cambiado. Revisa el documento de nuevo.');
+                    if (btn) btn.textContent = 'Preparando…';
+                }
                 let data;
                 try {
                     data = await requestJSON('/api/prepare_signature/' + id + '?stamp=adjacent');
@@ -652,7 +713,7 @@
                     throw new Error('No se pudo cargar el PDF. Comprueba tu conexión.');
                 }
                 if (btn) btn.textContent = 'En AutoFirma…';
-                const signed = await autoSign(id, data, bulk);
+                const signed = await autoSign(id, data, bulk, choose);
                 if (btn) btn.textContent = 'Validando…';
                 const saved = await saveSigned(id, signed, data.base_revision, bulk);
                 const link = document.createElement('a');
@@ -667,6 +728,9 @@
                 throw Object.assign(failure, {started:true, cancelled:error?.cancelled,
                     unknown:error?.unknown, conflict:error?.conflict, sessionExpired:error?.sessionExpired});
             } finally {
+                if (choose) {
+                    try { window.AutoScript?.setStickySignatory?.(false); } catch {}
+                }
                 if (btn) { btn.disabled = false; btn.textContent = 'Firmar'; }
             }
         }
