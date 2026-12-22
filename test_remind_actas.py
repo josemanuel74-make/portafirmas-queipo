@@ -50,3 +50,21 @@ class ReminderTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             remind('missing',self.users)
         self.send.assert_not_called()
+
+    def test_annexes_combined_and_alone(self):
+        with get_db() as db:
+            for i,who in enumerate([0,0,2,1],10):
+                db.execute("INSERT INTO documents(id,filename) VALUES(?,'privado.pdf')",(str(i),))
+                db.execute("INSERT INTO signatures(id,document_id,user_name,user_email,status) VALUES(?,?,'test',?,?)",
+                           (str(i),str(i),self.users[who],'SIGNED' if i==13 else 'PENDING'))
+        ids = ('10','11','12','13','10','0')
+        self.assertEqual(remind('batch',self.users,ids),(3,0))
+        self.assertEqual(remind('batch',self.users,ids),(0,0))
+        self.assertEqual([c.args[0] for c in self.send.call_args_list],self.users)
+        for call,title in zip(self.send.call_args_list,['2 actas y 2 anexos','1 acta pendiente','1 anexo pendiente']):
+            for part in call.args[1:]:
+                self.assertIn(title,part)
+                self.assertNotIn('privado.pdf',part)
+            for part in call.args[2:]:
+                self.assertEqual('en papel' in part,call.args[0]!=self.users[2])
+                self.assertEqual('anexo' in part,call.args[0]!=self.users[1])

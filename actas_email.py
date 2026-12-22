@@ -7,10 +7,14 @@ REPLY_TO = 'je.ies.leopoldoqueipo@edumelilla.es'
 AUTOFIRMA = 'https://firmaelectronica.gob.es/descargas'
 
 
-def actas_message(groups):
+def actas_message(groups, annex_count=0):
     inbox = os.environ.get('PUBLIC_BASE_URL', 'http://127.0.0.1:5002').rstrip('/') + '/inbox'
     count = len(groups)
     title = '1 acta pendiente de firma' if count == 1 else f'{count} actas pendientes de firma'
+    if annex_count:
+        parts = [f'{count} acta' + ('s' if count > 1 else '')] if count else []
+        parts.append('1 anexo' if annex_count == 1 else f'{annex_count} anexos')
+        title = ' y '.join(parts) + (' pendiente' if count + annex_count == 1 else ' pendientes') + ' de firma'
     subject = title + ' · IES Leopoldo Queipo'
     labels = [g if n == 1 else f'{g} ({n} actas)' for g, n in sorted(Counter(groups).items())]
     paper = ('También firmaremos las actas en papel. Además de firmarlas digitalmente, '
@@ -19,10 +23,14 @@ def actas_message(groups):
     intro = 'Usa un ordenador con AutoFirma actualizado y tu certificado personal de la FNMT en vigor.'
     action = ('Pulsa «Firmar».' if count == 1 else
               'Si todas las actas de la bandeja te corresponden, pulsa «Firmar Todos» y confirma el listado. También puedes firmarlas una a una.')
+    if annex_count:
+        labels.append('1 Anexo VIII' if annex_count == 1 else f'{annex_count} anexos VIII')
+        action = ('Pulsa «Firmar».' if count + annex_count == 1 else
+                  'Si todos los documentos te corresponden, pulsa «Firmar Todos» y confirma el listado. También puedes firmarlos uno a uno.')
     steps = [
         ('Accede con tu correo', 'Escribe tu dirección @edumelilla.es y pulsa «Solicitar Código por Email».'),
         ('Introduce el código', 'Recibirás otro correo con seis cifras. Escríbelas en el mismo navegador y pulsa «Verificar y Entrar». El código caduca en 10 minutos. No lo compartas.'),
-        ('Revisa y firma', 'Pulsa «Ver» para comprobar cada acta. ' + action),
+        ('Revisa y firma', ('Pulsa «Ver» para comprobar cada documento. ' if annex_count else 'Pulsa «Ver» para comprobar cada acta. ') + action),
         ('Elige tu certificado', 'Permite que el navegador abra AutoFirma y selecciona tu propio certificado. Mantén la ventana abierta hasta que termine el proceso.'),
     ]
     done = 'Al terminar, comprueba que la bandeja indique «No tienes firmas pendientes».'
@@ -30,8 +38,14 @@ def actas_message(groups):
                  f'escribe a Jefatura de Estudios a la dirección {REPLY_TO}. '
                  'Indica el grupo y la materia. No adjuntes actas ni datos del alumnado.')
     button = 'Acceder y firmar mis actas' if count > 1 else 'Acceder y firmar mi acta'
+    if annex_count:
+        button = 'Acceder a Portafirmas y firmar'
+        help_text = ('Si falta algún documento, aparece uno que no te corresponde o tienes problemas para firmar, '
+                     f'escribe a Jefatura de Estudios a {REPLY_TO}. No adjuntes documentos ni datos del alumnado.')
+    paper_box = (f'<p style="padding:12px 14px;background:#fff5da;color:#63470b;border-left:3px solid #bd8100">{paper}</p>'
+                 if count else '')
     plain = '\n\n'.join([
-        'IES Leopoldo Queipo · Portafirmas', title, ' · '.join(labels), paper, intro,
+        'IES Leopoldo Queipo · Portafirmas', title, ' · '.join(labels), *([paper] if count else []), intro,
         button + '\n' + inbox, 'Descargar AutoFirma desde el portal oficial\n' + AUTOFIRMA,
         *[f'{i}. {heading}\n{text}' for i, (heading, text) in enumerate(steps, 1)],
         done, help_text, 'Gracias por tu colaboración.\nEquipo Directivo · IES Leopoldo Queipo',
@@ -57,7 +71,7 @@ IES Leopoldo Queipo <span style="color:#a7e6da;font-weight:normal"> &nbsp; / &nb
 <tr><td style="padding:24px;font-size:15px;line-height:22px">
 <h1 style="font-size:25px;line-height:31px;color:#123358;margin:0 0 12px">{title}</h1>
 {chips}
-<p style="padding:12px 14px;background:#fff5da;color:#63470b;border-left:3px solid #bd8100">{paper}</p>
+{paper_box}
 <p style="margin:12px 0 16px">{intro}</p>
 <table role="presentation" cellspacing="0" cellpadding="0"><tr><td bgcolor="#006b60" style="border-radius:7px;mso-padding-alt:13px 20px">
 <a href="{url}" style="display:inline-block;padding:13px 20px;color:white;font-size:16px;font-weight:bold;text-decoration:none">{button}</a></td></tr></table>
