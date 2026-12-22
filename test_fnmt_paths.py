@@ -98,3 +98,34 @@ class DirectoryPointsTest(TestCase):
                 v.current_crl(self.point('CRLU2615'), ca)
             self.assertEqual(err.exception.reason, 'revoked')
             fetch.assert_called_once_with('/crlsacusu/CRLU2615.crl')
+
+
+class PersonalLdapTest(TestCase):
+    def test_distinct_series(self):
+        for name in ('CRL2615', 'CRLU2615', 'CRL001'):
+            uri = ('ldap://ldapusu.cert.fnmt.es/cn=' + name.lower() +
+                   ',cn=AC%20FNMT%20Usuarios,ou=CERES,o=FNMT-RCM,c=ES'
+                   '?certificateRevocationList;binary?base?objectclass=cRLDistributionPoint')
+            self.assertEqual(v.public_path(certificate(uri)), '/crlsacusu/' + name + '.crl')
+
+    def test_reject_ambiguous_or_foreign(self):
+        base = 'ldap://ldapusu.cert.fnmt.es/cn='
+        for cert in (certificate(base+'CRL1',base+'CRLU1'),
+                     certificate(base+'CRL1',ca='AC_Sector_Publico'),
+                     certificate(base+'CRL1%2Fmore'),
+                     certificate('ldap://other.invalid/cn=CRL1')):
+            with self.assertRaises(v.Rejected):
+                v.public_path(cert)
+
+    def test_revoked_legacy(self):
+        now = v.datetime.now(v.timezone.utc)
+        from datetime import timedelta
+        ca = v.authority('AC_FNMT_Usuarios')
+        cert = certificate('ldap://ldapusu.cert.fnmt.es/cn=CRL2615')
+        crl = Mock(issuer=ca.subject,last_update_utc=now-timedelta(minutes=1),
+                   next_update_utc=now+timedelta(minutes=1))
+        with patch.dict(v._cache,clear=True), patch.object(v,'fetch_crl',return_value=crl) as fetch:
+            with self.assertRaises(v.Rejected) as err:
+                v.current_crl(cert,ca)
+            self.assertEqual(err.exception.reason,'revoked')
+            fetch.assert_called_once_with('/crlsacusu/CRL2615.crl')

@@ -101,7 +101,13 @@ def _partition_path(url, profile):
     first = re.split('[,;]', dn, maxsplit=1)[0].strip()
     key, sep, value = first.partition('=')
     if sep and key.strip().lower() in ('cn', '2.5.4.3'):
-        return _partition_name(value.strip(), profile)
+        # FNMT Usuarios publica dos series LDAP distintas, CRL y CRLU.
+        # Mantener el identificador íntegro, incluso los ceros iniciales.
+        value = value.strip()
+        if profile == _PROFILES['AC_FNMT_Usuarios'] and re.fullmatch(
+                r'CRL[0-9]{1,9}', value, re.I | re.ASCII):
+            return f'/{profile[0]}/{value.upper()}.crl'
+        return _partition_name(value, profile)
 
 
 def _directory_path(rdn, profile):
