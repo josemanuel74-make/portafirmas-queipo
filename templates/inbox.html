@@ -83,6 +83,15 @@
                 <button id="btn-open-latest" class="btn-primary" style="margin: 0; width: auto; padding: 0.55rem 1rem;">Abrir versión actual</button>
                 <button id="btn-refresh-inbox" class="btn-primary" style="margin: 0; width: auto; padding: 0.55rem 1rem; background: #64748b;">Recargar bandeja</button>
             </div>
+            <section id="signature-recovery" hidden style="margin:1rem 0;padding:1rem;border:1px solid #cbd5e1;border-radius:12px">
+                <strong id="failed-name" style="overflow-wrap:anywhere"></strong>
+                <p>Las firmas guardadas se conservan. Si continúas con los demás, este documento quedará pendiente.</p>
+                <div style="display:flex;flex-wrap:wrap;gap:.6rem;margin-top:.7rem">
+                    <button class="btn-sign" id="retry-one">Reintentar este documento</button>
+                    <button class="btn-sign" style="background:#2452ae" id="sign-rest"></button>
+                    <button class="btn-sign" style="background:#475569" onclick="loadInbox()">Actualizar bandeja</button>
+                </div>
+            </section>
             <div id="signed-links"></div>
             <div class="inbox-list" id="inbox-list">
                 <!-- Documentos aquí -->
@@ -110,6 +119,7 @@
         }
 
         function clearInboxFeedback() {
+            recovery.hidden = true;
             inboxFeedback.textContent = '';
             inboxFeedback.className = 'feedback';
             inboxFeedback.style.display = 'none';
@@ -222,6 +232,12 @@
         };
 
         function resetLogin(preserveFeedback = false) {
+            pendingSigs = [];
+            pendingSigMap = {};
+            excluded.clear();
+            document.getElementById('inbox-list').replaceChildren();
+            document.getElementById('signed-links').replaceChildren();
+            clearInboxFeedback();
             if (!preserveFeedback) clearLoginFeedback();
             document.getElementById('step-email').style.display = 'block';
             document.getElementById('step-token').style.display = 'none';
@@ -242,7 +258,7 @@
         async function loadInbox() {
             try {
                 clearInboxFeedback();
-                const response = await fetch(`/api/pending/${currentUserEmail}`);
+                const response = await fetch(`/api/pending/${currentUserEmail}`, {signal:AbortSignal.timeout?.(20000)});
                 if (response.status === 401) {
                     setLoginFeedback('La sesión ha caducado. Vuelve a identificarte.');
                     resetLogin(true);
@@ -263,6 +279,7 @@
             list.innerHTML = '';
 
             const btnSignAll = document.getElementById('btn-sign-all');
+            btnSignAll.disabled = false;
             if (pendingSigs.length > 1) {
                 btnSignAll.style.display = 'block';
                 btnSignAll.textContent = `Firmar Todos (${pendingSigs.length})`;
@@ -272,7 +289,7 @@
 
             if (pendingSigs.length === 0) {
                 list.innerHTML = '<p style="text-align:center; color: var(--text-muted)">No tienes firmas pendientes.</p>';
-                return;
+                return true;
             }
 
             pendingSigs.forEach(doc => {
@@ -302,46 +319,104 @@
                 sign.onclick = () => signDoc(doc.sig_id);
                 list.appendChild(div);
             });
+            return true;
         } catch (e) {
-            console.error("Error loading inbox:", e);
+            if (document.getElementById('inbox-section').style.display === 'block') {
+                document.getElementById('btn-sign-all').disabled = true;
+                document.querySelectorAll('#inbox-list .btn-sign').forEach(button => button.disabled = true);
+                setInboxFeedback('No se pudo actualizar la bandeja. Comprueba tu conexión.');
+                recovery.hidden = false;
+                document.getElementById('failed-name').textContent = 'Pendientes sin actualizar';
+                document.getElementById('sign-rest').hidden = true;
+                document.getElementById('retry-one').hidden = true;
+                return false;
+            }
             setLoginFeedback('No se pudo cargar tu bandeja de firmas.');
         }
     }
 
         let signing = false;
-        async function signAll() {
+        const excluded = new Set();
+        const recovery = document.getElementById('signature-recovery');
+
+        async function recover(sigId, err, prefix = '') {
+            const message = prefix + (err.message || 'Firma interrumpida.');
+            if (err.sessionExpired) {
+                resetLogin();
+                setLoginFeedback('Vuelve a entrar para comprobar tus firmas pendientes.');
+                return;
+            }
+            if (!await loadInbox()) {
+                setInboxFeedback(message + ' Comprueba tu conexión y recarga la bandeja.');
+                return;
+            }
+            const doc = pendingSigMap[sigId];
+            if (!doc) {
+                setInboxFeedback('El documento ya no figura entre tus pendientes. Se ha actualizado la bandeja.', 'warning');
+                return;
+            }
+            setInboxFeedback(message, 'warning');
+            if (err.conflict) showConflictActions(sigId, message);
+            if (err.cancelled) return;
+            excluded.add(sigId);
+            recovery.hidden = false;
+            document.getElementById('failed-name').textContent = doc.filename;
+            const retry = document.getElementById('retry-one');
+            retry.hidden = !!err.unknown || !!err.conflict;
+            retry.onclick = () => signDoc(sigId);
+            const rest = document.getElementById('sign-rest');
+            const count = pendingSigs.filter(d => !excluded.has(d.sig_id)).length;
+            rest.hidden = !count || !!err.unknown;
+            rest.textContent = 'Firmar los demás (' + count + ')';
+            rest.onclick = () => signAll(true);
+            if (err.unknown) {
+                document.getElementById('btn-sign-all').disabled = true;
+                const button = document.getElementById('btn-sign-' + sigId);
+                if (button) button.disabled = true;
+            }
+        }
+
+        async function signAll(skipFailed = false) {
             if (signing || !pendingSigs.length) return;
-            const batch = [...pendingSigs];
-            if (!confirm(`¿Firmar los ${batch.length} documentos pendientes con el mismo certificado?\n\n` +
+            const batch = pendingSigs.filter(d => !skipFailed || !excluded.has(d.sig_id));
+            if (!batch.length || !confirm('¿Firmar con el mismo certificado estos documentos?\n\n' +
                 batch.map(d => d.filename).join('\n'))) return;
+            if (!skipFailed) excluded.clear();
             const btnAll = document.getElementById('btn-sign-all');
+            clearInboxFeedback();
             signing = true;
             btnAll.disabled = true;
-            const sticky = typeof window.AutoScript?.setStickySignatory === 'function';
             let completed = 0;
-            let failure = '';
+            let failure;
             try {
-                if (!sticky) throw new Error('Actualiza AutoFirma para firmar el lote con un certificado.');
-                // Reset any previous choice before asking for this batch's certificate.
+                if (typeof window.AutoScript?.setStickySignatory !== 'function')
+                    throw new Error('Actualiza AutoFirma o firma individualmente.');
                 AutoScript.setStickySignatory(true);
                 AutoScript.setStickySignatory(false);
                 AutoScript.setStickySignatory(true);
                 for (const sig of batch) {
-                    btnAll.textContent = `Firmando ${completed + 1} de ${batch.length}…`;
-                    await signDoc(sig.sig_id, true);
+                    btnAll.textContent = 'Firmando ' + (completed+1) + ' de ' + batch.length + '…';
+                    await runSignature(sig.sig_id, true);
                     completed++;
                 }
             } catch (e) {
-                const item = batch[completed];
-                failure = 'Lote detenido en ' + (item?.filename || 'el documento actual') + '. ' +
-                    (e.message || 'Firma interrumpida.') + ' Se conservan las firmas anteriores.';
+                failure = e;
             } finally {
-                if (sticky) AutoScript.setStickySignatory(false);
-                await loadInbox();
-                signing = false;
+                try { window.AutoScript?.setStickySignatory?.(false); } catch {}
                 btnAll.disabled = false;
+                btnAll.textContent = 'Firmar Todos (' + pendingSigs.length + ')';
             }
-            setInboxFeedback(`Firmados ${completed} de ${batch.length}. ${failure}`, failure ? 'warning' : 'success');
+            try {
+                if (failure) {
+                    const doc = batch[completed];
+                    if (!failure.started) reportAutoFirma(doc.sig_id, 'af_batch', 'invoke', true);
+                    await recover(doc.sig_id, failure, 'Firmados ' + completed + ' de ' + batch.length +
+                        '. Lote detenido en ' + doc.filename + '. ');
+                } else if (await loadInbox()) {
+                    setInboxFeedback('Firmados ' + completed + ' de ' + batch.length +
+                        (pendingSigs.length ? '. Quedan pendientes en la bandeja.' : '.'), 'success');
+                }
+            } finally { signing = false; }
         }
 
         function stampImage(stamp) {
@@ -384,20 +459,17 @@
             return jpeg.split(',')[1];
         }
 
-        async function signDoc(sigId, isBulk = false) {
-            if (isBulk) return runSignature(sigId, true);
+        async function signDoc(sigId) {
+            if (signing || !pendingSigMap[sigId]) return;
             clearInboxFeedback();
-            if (signing) return;
             signing = true;
             try {
                 await runSignature(sigId, false);
+                excluded.delete(sigId);
+                if (await loadInbox()) setInboxFeedback('Documento firmado con éxito.', 'success');
             } catch (e) {
-                if (!inboxFeedback.textContent) setInboxFeedback(e.message || 'Firma interrumpida.');
-            } finally {
-                signing = false;
-                const button = document.getElementById(`btn-sign-${sigId}`);
-                if (button) { button.disabled = false; button.textContent = 'Firmar'; }
-            }
+                await recover(sigId, e);
+            } finally { signing = false; }
         }
 
         function classifyAutoFirma(type, message) {
@@ -426,122 +498,136 @@
             }).catch(() => {});
         }
 
-        async function runSignature(sigId, isBulk) {
-            const btn = document.getElementById(`btn-sign-${sigId}`);
-            if (btn) {
-                btn.disabled = true;
-                btn.innerText = '...';
-            }
+        async function requestJSON(url, options = {}, timeout = 30000) {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), timeout);
+            try {
+                const response = await fetch(url, {...options, signal:controller.signal});
+                const data = await response.json().catch(() => null);
+                if (!response.ok || !data) {
+                    const status = response.status;
+                    throw Object.assign(new Error(data?.error || 'No se pudo completar la operación.'),
+                        {status, sessionExpired:status===401 || status===403, conflict:status===409, serverMessage:!!data?.error});
+                }
+                return data;
+            } finally { clearTimeout(timer); }
+        }
 
-            return new Promise(async (resolve, reject) => {
-                let invoking = false;
-                try {
-                    const resp = await fetch(`/api/prepare_signature/${sigId}?stamp=adjacent`);
-                    const data = await resp.json();
-                    
-                    if (data.status !== 'success') {
-                        throw new Error(data.error);
-                    }
-
-                    if (typeof AutoScript !== 'undefined') {
-                        invoking = true;
-                        AutoScript.sign(
-                            data.pdf_base64,
-                            "SHA256withRSA",
-                            "PAdES",
-                            data.stamp ? data.extra_params+'signatureRubricImage='+stampImage(data.stamp)+'\n' : data.extra_params,
-                            async (signedB64) => {
-                                try {
-                                    if (btn) btn.innerText = 'Validando…';
-                                    const saved = await saveSigned(sigId, signedB64, data.base_revision);
-                                    const link = document.createElement('a');
-                                    link.textContent='Abrir PDF firmado · '+pendingSigMap[sigId].filename;
-                                    link.href=saved.signed_url+(data.stamp?'#page='+data.stamp.page:'');
-                                    link.target='_blank';
-                                    link.rel='noopener';
-                                    link.style.cssText='display:block;margin:12px 0;overflow-wrap:anywhere';
-                                    document.getElementById('signed-links').append(link);
-                                    if (!isBulk) {
-                                        setInboxFeedback('Documento firmado con éxito.', 'success');
-                                        loadInbox();
-                                    }
-                                    resolve();
-                                } catch (e) {
-                                    if (!isBulk) setInboxFeedback(e.message || 'Firma interrumpida.', 'error');
-                                    reject(e);
-                                }
-                            },
-                            (type, message) => {
-                                if (btn) {
-                                    btn.disabled = false;
-                                    btn.innerText = 'Firmar';
-                                }
-                                const reason = classifyAutoFirma(type, message);
-                                reportAutoFirma(sigId, reason, 'callback', isBulk, type, message);
-                                const help = {
-                                    af_launch: 'Abre AutoFirma en tu ordenador y permite que el navegador la abra al volver a firmar.',
-                                    af_timeout: 'AutoFirma no respondió a tiempo. Cierra sus ventanas y vuelve a abrir la bandeja.',
-                                    af_certificate: 'Comprueba la vigencia del certificado elegido en AutoFirma.',
-                                };
-                                const msg = help[reason] || message || 'Firma interrumpida.';
-                                if (!isBulk) setInboxFeedback(msg);
-                                reject(new Error(msg));
-                            }
-                        );
-                    } else {
-                        reportAutoFirma(sigId, 'af_load', 'load', isBulk);
-                        reject(new Error('No se cargó AutoFirma. Recarga la bandeja y vuelve a intentarlo.'));
-                    }
-                } catch (error) {
-                    if (error?.message?.startsWith('No se pudo crear el sello JPEG')) {
-                        reportAutoFirma(sigId, 'af_stamp', 'stamp', isBulk);
-                    } else if (invoking) {
-                        reportAutoFirma(sigId, classifyAutoFirma(error?.name, error?.message),
-                                        'invoke', isBulk, error?.name, error?.message);
-                    }
-                    if (btn) {
-                        btn.disabled = false;
-                        btn.innerText = 'Firmar';
-                    }
-                    if (!isBulk) {
-                        const message = error.message || 'No se pudo completar la firma.';
-                        const isConflict = message.includes('Vuelve a abrirlo y firma la versión actual');
-                        if (isConflict) {
-                            setInboxFeedback(`Otro profesor ha actualizado este documento antes que tú. Vuelve a abrir la versión actual y firma sobre ella.`, 'warning');
-                        } else {
-                            setInboxFeedback(message, 'error');
-                        }
-                        if (isConflict) {
-                            await loadInbox();
-                            showConflictActions(sigId, message);
-                        }
-                    }
+        function autoSign(id, data, bulk) {
+            return new Promise((resolve, reject) => {
+                let settled = false;
+                let timer;
+                function finish(error, reason, phase, type, message) {
+                    if (settled) return;
+                    settled = true;
+                    clearTimeout(timer);
+                    reportAutoFirma(id, reason, phase, bulk, type, message);
                     reject(error);
                 }
+                if (typeof window.AutoScript?.sign !== 'function') {
+                    finish(new Error('No se cargó AutoFirma. Recarga la bandeja.'), 'af_load', 'load');
+                    return;
+                }
+                let params = data.extra_params;
+                try {
+                    if (data.stamp) params += 'signatureRubricImage=' + stampImage(data.stamp) + '\n';
+                } catch {
+                    finish(new Error('No se pudo crear el sello. Prueba otro navegador.'), 'af_stamp', 'stamp');
+                    return;
+                }
+                timer = setTimeout(() => finish(new Error('AutoFirma no respondió. Cierra la ventana de firma anterior antes de reintentar.'),
+                    'af_silent', 'invoke'), 180000);
+                function failed(type, message, phase) {
+                    const reason = classifyAutoFirma(type, message);
+                    const help = {
+                        af_launch:'Abre AutoFirma y permite que el navegador la abra al volver a firmar.',
+                        af_timeout:'AutoFirma no respondió a tiempo. Cierra sus ventanas y vuelve a intentarlo.',
+                        af_certificate:'Comprueba la vigencia del certificado elegido en AutoFirma.',
+                        af_io:'Comprueba la conexión y abre AutoFirma de nuevo.'
+                    };
+                    const code = String(message).match(/\bSAF_[0-9]{2,3}\b/i)?.[0].toUpperCase();
+                    const tips = {
+                        SAF_08:'Abre AutoFirma y comprueba el acceso al almacén de certificados.',
+                        SAF_14:'Actualiza AutoFirma antes de volver a firmar.',
+                        SAF_19:'Comprueba que tu certificado personal aparece en AutoFirma.',
+                        SAF_43:'No se pudo colocar la firma visible. Deja este documento pendiente y avisa a Dirección.',
+                        SAF_52:'El almacén de certificados está bloqueado. Desbloquéalo antes de volver a firmar.'
+                    };
+                    const error = new Error(tips[code] ? code + ' · ' + tips[code] :
+                        help[reason] || message || 'Firma interrumpida.');
+                    error.cancelled = !reason;
+                    finish(error, reason, phase, type, message);
+                }
+                try {
+                    AutoScript.sign(data.pdf_base64, 'SHA256withRSA', 'PAdES', params, signed => {
+                        if (settled) return;
+                        settled = true;
+                        clearTimeout(timer);
+                        resolve(signed);
+                    }, (type, message) => failed(type, message, 'callback'));
+                } catch (err) { failed(err?.name, err?.message, 'invoke'); }
             });
         }
 
-        async function saveSigned(sigId, signedB64, baseRevision) {
-            const response = await fetch(`/api/save_signed/${sigId}`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRF-Token': csrfToken
-                },
-                body: JSON.stringify({ signed_b64: signedB64, base_revision: baseRevision })
-            });
-
-            if (!response.ok) {
-                let message = 'Error al guardar la firma en el servidor';
-                try {
-                    const data = await response.json();
-                    message = data.error || message;
-                } catch (e) {
-                    console.error(e);
+        async function saveSigned(id, signed, revision, bulk) {
+            try {
+                const data = await requestJSON('/api/save_signed/' + id, {
+                    method:'POST', headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},
+                    body:JSON.stringify({signed_b64:signed, base_revision:revision})
+                }, 90000);
+                if (data.status !== 'success' || !data.signed_url) throw new Error();
+                return data;
+            } catch (err) {
+                if (err.status === 413) {
+                    reportAutoFirma(id,'upload_limit','save',bulk);
+                    throw new Error('El PDF firmado supera el límite de subida. Avisa a Dirección.');
                 }
-                throw new Error(message);
+                if (err.sessionExpired || (err.status >= 400 && err.status < 500 && !err.conflict) ||
+                    (err.status === 503 && err.serverMessage)) throw err;
+                // Solo consultar el estado. Nunca repetir el POST ni invocar AutoFirma de nuevo.
+                let state;
+                try { state = await requestJSON('/api/signature_state/' + id, {}, 12000); }
+                catch (check) { if (check.sessionExpired) throw check; }
+                if (state?.state === 'SIGNED' && state.signed_url) return state;
+                if (err.conflict || (state && state.revision !== revision))
+                    throw Object.assign(new Error('El documento ha cambiado. Revisa la versión actual antes de firmar.'), {conflict:true});
+                reportAutoFirma(id,'save_unknown','save',bulk);
+                throw Object.assign(new Error('No se confirmó el guardado. Actualiza la bandeja antes de repetir la firma.'), {unknown:true});
             }
-            return response.json();
+        }
+
+        async function runSignature(id, bulk) {
+            const btn = document.getElementById('btn-sign-' + id);
+            const doc = pendingSigMap[id];
+            if (btn) { btn.disabled = true; btn.textContent = 'Preparando…'; }
+            try {
+                let data;
+                try {
+                    data = await requestJSON('/api/prepare_signature/' + id + '?stamp=adjacent');
+                    if (data.status !== 'success' || !data.pdf_base64) throw new Error();
+                } catch (e) {
+                    if (e.sessionExpired || e.serverMessage) throw e;
+                    reportAutoFirma(id,'prepare_failed','prepare',bulk);
+                    throw new Error('No se pudo cargar el PDF. Comprueba tu conexión.');
+                }
+                if (btn) btn.textContent = 'En AutoFirma…';
+                const signed = await autoSign(id, data, bulk);
+                if (btn) btn.textContent = 'Validando…';
+                const saved = await saveSigned(id, signed, data.base_revision, bulk);
+                const link = document.createElement('a');
+                link.textContent = 'Abrir PDF firmado · ' + doc.filename;
+                link.href = saved.signed_url + (data.stamp ? '#page=' + data.stamp.page : '');
+                link.target = '_blank';
+                link.rel = 'noopener';
+                link.style.cssText = 'display:block;margin:12px 0;overflow-wrap:anywhere';
+                document.getElementById('signed-links').append(link);
+            } catch (error) {
+                const failure = new Error(error?.message || 'Firma interrumpida.');
+                throw Object.assign(failure, {started:true, cancelled:error?.cancelled,
+                    unknown:error?.unknown, conflict:error?.conflict, sessionExpired:error?.sessionExpired});
+            } finally {
+                if (btn) { btn.disabled = false; btn.textContent = 'Firmar'; }
+            }
         }
 
         document.getElementById('btn-open-latest').onclick = () => {

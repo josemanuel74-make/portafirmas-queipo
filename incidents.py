@@ -8,6 +8,11 @@ from db import fetch_all
 from signature_validation import Rejected
 
 CLIENT_ERRORS = {
+    'af_silent': 'AutoFirma no respondió en tres minutos. Comprobar si quedó una ventana abierta.',
+    'af_batch': 'No se pudo iniciar el lote. Probar la firma individual.',
+    'prepare_failed': 'No se pudo obtener el documento. Comprobar la conexión y recargar la bandeja.',
+    'save_unknown': 'Respuesta de guardado perdida. Comprobar el estado antes de firmar de nuevo.',
+    'upload_limit': 'La firma supera el límite de subida. Revisar el tamaño del PDF y la configuración del servidor.',
     'af_launch': 'El navegador no pudo abrir AutoFirma. Comprobar la instalación y permitir su apertura.',
     'af_timeout': 'AutoFirma no respondió a tiempo. Cerrar sus ventanas y volver a abrir la bandeja.',
     'af_io': 'AutoFirma comunicó un fallo de lectura o conexión.',
@@ -18,6 +23,8 @@ CLIENT_ERRORS = {
 
 REASONS = {
     **CLIENT_ERRORS,
+    'file_missing': 'No se puede leer el archivo de la solicitud. Revisar la copia del servidor.',
+    'invalid_output': 'AutoFirma no devolvió un PDF válido. Comprobar la instalación.',
     'issuer': 'Emisor no reconocido. Seleccionar un certificado personal FNMT de Ciudadano o Sector Público.',
     'unavailable': 'No se pudo verificar el estado con la FNMT. Revisar la consulta antes de pedir otro certificado.',
     'stale_revision': 'Otra persona firmó antes. Abrir la versión actual y volver a firmar.',
@@ -101,7 +108,7 @@ def client_details(data):
             if not re.fullmatch(r'SAF_[0-9]{2,3}', value):
                 return None
         elif value not in {'exception': AF_TYPES, 'mode': ('bulk','single'),
-                           'phase': ('invoke','callback','load','stamp')}[field]:
+                           'phase': ('invoke','callback','load','stamp','prepare','save')}[field]:
             return None
         details[field] = value
     return details
@@ -113,7 +120,7 @@ def client_summary(info):
         return ''
     labels = [details.get('code'), details.get('exception'),
               {'bulk':'Lote','single':'Individual'}.get(details.get('mode')),
-              {'invoke':'Inicio de AutoFirma','callback':'Respuesta de AutoFirma',
+              {'prepare':'Preparación del PDF','save':'Guardado del PDF','invoke':'Inicio de AutoFirma','callback':'Respuesta de AutoFirma',
                'load':'Carga de AutoFirma','stamp':'Generación del sello'}.get(details.get('phase'))]
     return ' · '.join(filter(None, labels))
 

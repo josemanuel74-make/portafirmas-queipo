@@ -474,6 +474,23 @@ def autofirma_error(sig_id):
     return '', 204
 
 
+@app.get('/api/signature_state/<sig_id>')
+def signature_state(sig_id):
+    """Comprobar el resultado después de perder la respuesta, sin repetir la firma."""
+    sig, error = get_signature_for_session(sig_id)
+    if error:
+        return error
+    row = fetch_one("""SELECT s.status,d.current_revision,d.current_signed_filename
+                      FROM signatures s JOIN documents d ON d.id=s.document_id
+                      WHERE s.id=? AND s.user_email=?""", (sig_id, sig['user_email']))
+    if not row:
+        return error_response('Documento no disponible.', 404)
+    result = dict(state=row['status'], revision=row['current_revision'])
+    if row['status'] == 'SIGNED' and row['current_signed_filename']:
+        result['signed_url'] = '/signed/' + row['current_signed_filename']
+    return jsonify(result)
+
+
 @app.route('/api/prepare_signature/<sig_id>')
 def prepare_signature(sig_id):
     sig, auth_error = get_signature_for_session(sig_id)
@@ -492,18 +509,17 @@ def prepare_signature(sig_id):
     if not doc:
         return error_response("Document not found", 404)
 
-    file_path = build_current_document_path(doc)
-    if not os.path.exists(file_path):
-        return error_response("File not found", 404)
-
-    with open(file_path, 'rb') as file_obj:
-        pdf_b64 = base64.b64encode(file_obj.read()).decode('utf-8')
-
     slot = None
     acta = fetch_one('SELECT grupo FROM actas_sent WHERE doc_id=?', (doc['id'],))
+    try:
+        current = Path(build_current_document_path(doc)).read_bytes()
+        if acta:
+            data = Path(build_original_document_path(doc)).read_bytes()
+    except OSError:
+        record_failure(sig, 'file_missing')
+        return error_response('No se pudo leer el PDF. Dirección puede revisar la incidencia.', 409)
+    pdf_b64 = base64.b64encode(current).decode('ascii')
     if acta:
-        with open(build_original_document_path(doc), 'rb') as original:
-            data = original.read()
         boxes = fenicia_slots.positions(data)
         group, rules = fenicia_slots.exceptions_for(pdf_text(data), boxes)
         email = normalize_email(sig['user_email'])
@@ -572,7 +588,8 @@ def save_signed(sig_id):
     signed_b64 = data.get('signed_b64')
     base_revision = data.get('base_revision')
     if not signed_b64:
-        return error_response("No signature data")
+        record_failure(sig, 'invalid_output')
+        return error_response('AutoFirma no devolvió el documento firmado.')
     if base_revision is None:
         return error_response("No signature revision provided")
 
@@ -607,9 +624,11 @@ def save_signed(sig_id):
     try:
         signed_bytes = base64.b64decode(signed_b64, validate=True)
     except Exception:
+        record_failure(sig, 'invalid_output')
         return error_response("La firma recibida no es válida")
 
     if not signed_bytes.startswith(b'%PDF'):
+        record_failure(sig, 'invalid_output')
         return error_response("El contenido firmado no es un PDF válido")
 
     try:
@@ -636,6 +655,10 @@ def save_signed(sig_id):
             if (not row or row['status'] != 'PENDING' or (row['current_revision'] or 0) != current_revision
                     or normalize_email(row['user_email']) != session['user_email']
                     or get_allowed_user_map().get(session['user_email']) != account):
+                if row and row['status'] == 'PENDING' and row['current_revision'] != current_revision:
+                    conn.execute('''INSERT INTO audit_logs(actor_type,actor_id,action,target_type,target_id,status,details_json)
+                                    VALUES ('signer',?,'sign_document','signature',?,'FAILURE',?)''',
+                                 (sig['user_email'], sig_id, json.dumps(dict(reason='stale_revision',document_id=doc['id']))))
                 return error_response(
                     'El documento ha cambiado. Vuelve a abrirlo y firma la versión actual.', 409)
             with file_path.open('xb') as stream:
